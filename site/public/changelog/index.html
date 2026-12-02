@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Changelog — Rune</title>
+  <meta name="description" content="Release history for Rune for macOS.">
+  <link rel="icon" type="image/png" href="/icon.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <nav class="site-nav" aria-label="Primary">
+    <div class="nav-inner">
+      <a href="/" class="brand-link">
+        <img src="/icon.png" alt="" class="brand-icon" width="24" height="24">
+        <span>Rune</span>
+      </a>
+      <div class="nav-right">
+        <a href="/changelog" class="nav-link" aria-current="page">Changelog</a>
+        <a href="https://github.com/nolly-studio/rune" class="nav-link">GitHub</a>
+        <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Toggle color theme">
+          <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+          </svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </nav>
+
+  <main class="prose-page">
+    <h1>Changelog</h1>
+    <p class="prose-subtitle">Every release of Rune for macOS.</p>
+
+    <article class="release-entry">
+      <div class="release-header">
+        <h2 class="release-version">1.0.0</h2>
+        <span class="release-date">December 2026</span>
+      </div>
+
+      <div class="prose-section">
+        <h3>Prompts &amp; Vault</h3>
+        <ul>
+          <li>Plain Markdown prompt vault in iCloud Drive, <code>~/Documents</code>, or any existing folder or Obsidian vault.</li>
+          <li>Live template variables: single-line defaults (<code>{{topic:Swift}}</code>), multiline boxes (<code>{{notes...}}</code>), choice pickers (<code>{{tone:Direct|Calm}}</code>), and dynamic tokens (<code>{{clipboard}}</code>, <code>{{selection}}</code>, <code>{{today:iso}}</code>, <code>{{now}}</code>).</li>
+          <li>Live-styled native AppKit Markdown editor and split preview with tables, callouts, code blocks, and saved variable presets.</li>
+          <li>Bulk import from pasted text, Markdown, JSON, CSV, and portable <code>.runepack</code> bundles with pre-import executable script warnings.</li>
+        </ul>
+      </div>
+
+      <div class="prose-section">
+        <h3>Command Bar &amp; Destinations</h3>
+        <ul>
+          <li>Global Command Bar and Quick Capture panel with keyboard-layout-aware Direct Paste and transient pasteboard hygiene.</li>
+          <li>Dedicated routing for Claude, ChatGPT, Codex, Cursor, Perplexity, Gemini, plus custom web projects and Mac apps.</li>
+        </ul>
+      </div>
+
+      <div class="prose-section">
+        <h3>Agent Skills, CLI &amp; MCP</h3>
+        <ul>
+          <li>Unified Skills library across Claude, Codex, Cursor, and Gemini with Claude Code auto-trigger controls, token load readouts, skill profiles, and pre-install <code>skills.sh</code> file inspection.</li>
+          <li>Upgraded <code>save-to-rune</code> companion skill v3, bundled <code>rune-cli</code>, and built-in stdio MCP server (<code>rune-cli mcp</code>) with atomic <code>.rune/</code> metadata migration.</li>
+        </ul>
+      </div>
+
+      <div class="prose-section">
+        <h3>Privacy &amp; Updates</h3>
+        <ul>
+          <li>Local-first privacy with opt-in Author pictures (off by default), live FSEvents watching, and Sparkle 2 EdDSA-verified automatic updates.</li>
+        </ul>
+      </div>
+    </article>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <span>&copy; 2026 Jordan Gilliam &middot; MIT License</span>
+      <div class="footer-links">
+        <a href="https://github.com/nolly-studio/rune">GitHub</a>
+        <a href="/changelog">Changelog</a>
+        <a href="/privacy">Privacy</a>
+        <a href="https://github.com/nolly-studio/rune/issues">Issues</a>
+        <a href="/appcast.xml">Appcast</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

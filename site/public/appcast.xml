@@ -6,6 +6,17 @@
         <language>en</language>
         <!-- Populated automatically by Sparkle's generate_appcast when notarized DMGs are published -->
         <item>
+            <title>1.1.0</title>
+            <pubDate>Wed, 02 Dec 2026 07:47:32 -0500</pubDate>
+            <link>https://rune-app.dev-744.workers.dev</link>
+            <sparkle:fullReleaseNotesLink>https://rune-app.dev-744.workers.dev/changelog</sparkle:fullReleaseNotesLink>
+            <sparkle:version>2</sparkle:version>
+            <sparkle:shortVersionString>1.1.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <enclosure url="https://github.com/nolly-studio/rune/releases/download/v1.1.0/Rune-1.1.0-arm64.dmg" length="8366540" type="application/octet-stream" sparkle:edSignature="kzAEBKDrryH1BkGsvKcNR+2ZQ7F+8TBGI4xpUP4g0o26NY39pzLdXoUK9LhkgpaCL5MvL42gwhEPt0qr2XTHBQ=="/>
+        </item>
+        <item>
             <title>1.0.0</title>
             <pubDate>Wed, 02 Dec 2026 00:30:18 -0500</pubDate>
             <link>https://rune-app.dev-744.workers.dev</link>

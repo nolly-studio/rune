@@ -39,6 +39,53 @@
 
     <article class="release-entry">
       <div class="release-header">
+        <h2 class="release-version">1.1.0</h2>
+        <span class="release-date">December 2026</span>
+      </div>
+
+      <div class="prose-section">
+        <h3>Unified MCP Server Manager &amp; Profiles</h3>
+        <ul>
+          <li>Unified MCP library to inspect, add, edit, and toggle servers across Claude Desktop, Claude Code, Cursor, Codex, and Gemini from one view.</li>
+          <li>Atomic JSON updates, comment-preserving Codex TOML patching, live estimated token-load readouts, and optional MCP state snapshots inside saved Skill Profiles.</li>
+        </ul>
+      </div>
+
+      <div class="prose-section">
+        <h3>Skill Health &amp; Trigger Overlap Audit</h3>
+        <ul>
+          <li>Local skill auditor that catches broken symlinks, frontmatter errors, overlapping triggers, bloated or weak descriptions, orphan overrides, unlinked canonical skills, and executable scripts.</li>
+          <li>Inline audit banner in the Skills library and a dedicated Audit sheet with severity filters and one-click safe autofixes.</li>
+        </ul>
+      </div>
+
+      <div class="prose-section">
+        <h3>Secondary &amp; Team Git Vaults</h3>
+        <ul>
+          <li>Mount additional local folders or Git-backed team repositories as read-only or read-write vaults alongside your primary vault.</li>
+          <li>Safe fast-forward Git sync with dirty and diverged branch status checks, per-vault badges and filters, read-only edit guards, and team skills loaded straight from mounted vaults.</li>
+        </ul>
+      </div>
+
+      <div class="prose-section">
+        <h3>Shareable <code>.runepack</code> v2 Setup Bundles</h3>
+        <ul>
+          <li>Export and import complete setups combining a Skill Profile, skills, prompts, and secret-redacted MCP server templates in a single <code>.runepack</code> v2 bundle.</li>
+          <li>Selective import preview with conflict choices, secret-placeholder prompts, and executable script warnings before anything is written.</li>
+        </ul>
+      </div>
+
+      <div class="prose-section">
+        <h3>CLI, MCP Control &amp; Companion Skill v4</h3>
+        <ul>
+          <li>Expanded <code>rune-cli</code> with <code>profile</code>, <code>skills mode/link/audit</code>, <code>mcp list/toggle</code>, <code>vault list/sync</code>, and <code>pack export-profile</code> commands.</li>
+          <li>Expanded stdio MCP server with tools for profiles, skills, MCP servers, and mounted vaults, paired with the upgraded <code>save-to-rune</code> companion skill v4.</li>
+        </ul>
+      </div>
+    </article>
+
+    <article class="release-entry">
+      <div class="release-header">
         <h2 class="release-version">1.0.0</h2>
         <span class="release-date">December 2026</span>
       </div>

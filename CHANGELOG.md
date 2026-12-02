@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.1.0 — 2026-12-02
+
+### Unified MCP Server Manager & Profiles
+- Unified MCP library inspecting and managing servers across Claude Desktop, Claude Code, Cursor, Codex, and Gemini from one view.
+- Add, edit, and toggle MCP servers per harness with atomic JSON updates, comment-preserving Codex TOML patching, and live estimated token-load readouts.
+- Extended Skill Profiles to optionally snapshot and switch MCP server enabled states alongside skill modes.
+
+### Skill Health & Trigger Overlap Audit
+- Local `SkillHealthAuditor` detecting broken symlinks, frontmatter errors, overlapping skill triggers, bloated or weak descriptions, orphan overrides, unlinked canonical skills, and executable scripts.
+- Inline Skills library audit banner and dedicated Audit sheet with severity filtering and one-click safe autofixes.
+
+### Secondary & Team Git Vaults
+- Mount additional local folders or Git-backed team repositories as read-only or read-write secondary vaults alongside your primary vault.
+- Safe Git sync (clone, fast-forward pull, and dirty/diverged status checks), vault filter pills and source badges, read-only edit guards, and automatic discovery of team skills inside mounted vaults.
+
+### Shareable `.runepack` v2 Setup Bundles
+- Export complete team or workflow setups into `.runepack` v2 bundles combining a Skill Profile, skills, prompts, and MCP server templates with automatic secret redaction.
+- Selective Setup Bundle import preview with conflict handling, secret-placeholder prompts, and pre-import executable script warnings.
+
+### CLI, MCP Server & Companion Skill v4
+- Expanded `rune-cli` with `profile`, `skills mode/link/audit`, `mcp list/toggle`, `vault list/sync`, and `pack export-profile` commands.
+- Added 10 new stdio MCP tools (`rune_list_profiles`, `rune_apply_profile`, `rune_save_profile`, `rune_set_skill_mode`, `rune_link_skill`, `rune_audit_skills`, `rune_list_mcps`, `rune_toggle_mcp`, `rune_list_vaults`, `rune_sync_vault`) plus `save-to-rune` companion skill v4.
+
 ## 1.0.0 — 2026-12-01
 
 Initial public release of Rune for macOS 15+ (Apple Silicon).

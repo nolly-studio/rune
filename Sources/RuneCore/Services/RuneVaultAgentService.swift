@@ -36,8 +36,10 @@ public struct RuneVaultAgentService: Sendable {
             let expanded = (envPath as NSString).expandingTildeInPath
             return URL(fileURLWithPath: expanded, isDirectory: true)
         }
-        if let suite = UserDefaults(suiteName: appBundleIdentifier),
-           let saved = suite.string(forKey: vaultPathDefaultsKey)?.trimmingCharacters(in: .whitespacesAndNewlines),
+        let defaults: UserDefaults? = (Bundle.main.bundleIdentifier == appBundleIdentifier)
+            ? .standard
+            : UserDefaults(suiteName: appBundleIdentifier)
+        if let saved = defaults?.string(forKey: vaultPathDefaultsKey)?.trimmingCharacters(in: .whitespacesAndNewlines),
            !saved.isEmpty {
             return URL(fileURLWithPath: saved, isDirectory: true)
         }

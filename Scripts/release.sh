@@ -43,16 +43,11 @@ RUNE_SPARKLE_PUBLIC_KEY="${RUNE_SPARKLE_PUBLIC_KEY:-Nw9OqhOgHDmNN2fQU4rvcWxMOq9l
   "$ROOT_DIR/Scripts/build-app.sh" release
 
 APP_BUNDLE="$ROOT_DIR/build/Rune.app"
-DMG_STAGING="$ROOT_DIR/build/dmg-staging"
 DMG_PATH="$ROOT_DIR/build/Rune-${VERSION}-arm64.dmg"
 
-echo "▸ Creating DMG at $DMG_PATH..."
-rm -rf "$DMG_STAGING" "$DMG_PATH"
-mkdir -p "$DMG_STAGING"
-ditto "$APP_BUNDLE" "$DMG_STAGING/Rune.app"
-ln -s /Applications "$DMG_STAGING/Applications"
-hdiutil create -volname "Rune ${VERSION}" -srcfolder "$DMG_STAGING" -ov -format UDZO "$DMG_PATH"
-rm -rf "$DMG_STAGING"
+echo "▸ Creating styled DMG at $DMG_PATH..."
+rm -f "$DMG_PATH"
+"$ROOT_DIR/Scripts/create-dmg.sh" "$APP_BUNDLE" "$DMG_PATH" "$VERSION" "Rune"
 
 echo "▸ Signing DMG..."
 codesign --force --sign "$IDENTITY" --timestamp "$DMG_PATH"

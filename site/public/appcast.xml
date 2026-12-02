@@ -14,7 +14,7 @@
             <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <enclosure url="https://github.com/nolly-studio/rune/releases/download/v1.0.0/Rune-1.0.0-arm64.dmg" length="5557639" type="application/octet-stream" sparkle:edSignature="a2EO2iSc37dneeUjjH4XRET5XS7lfl+XEqC4gk+osMWHFW2Fn2ETvwNbuIndQOk6uMVFoa2ZVwxcYAOHFP5JDA=="/>
+            <enclosure url="https://github.com/nolly-studio/rune/releases/download/v1.0.0/Rune-1.0.0-arm64.dmg" length="6720822" type="application/octet-stream" sparkle:edSignature="idJbHARWHdRJPUXVswMyHv+U53bTuQPFBy1i0xDqUUDAOyx3O89iBsVv/B/j9g52Pc1ohO56n7AbDKMjSx9FBQ=="/>
         </item>
     </channel>
 </rss>

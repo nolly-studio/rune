@@ -590,20 +590,12 @@ struct PromptFocusView: View {
         }
     }
 
+    @ViewBuilder
     private func destinationChip(resolved: ResolvedDestination) -> some View {
         let installedInfo = model.installedInfo(for: resolved.target)
         let isInherited = prompt.defaultDestinationID == nil
 
-        return Menu {
-            DestinationDefaultPickerMenuItems(
-                currentSelectionID: prompt.defaultDestinationID,
-                inheritTitle: inheritDestinationLabel,
-                onSelect: { newID in
-                    persistNow(silent: true)
-                    model.setPromptDefaultDestination(newID, for: currentPromptSnapshot())
-                }
-            )
-        } label: {
+        if prompt.isReadOnly || prompt.isFromMountedVault {
             HStack(spacing: 6) {
                 DestinationIconView(
                     resolved: resolved,
@@ -615,9 +607,6 @@ struct PromptFocusView: View {
                     .font(RuneType.rowMeta)
                     .foregroundStyle(isInherited ? RuneColors.ink3 : RuneColors.ink2)
                     .lineLimit(1)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundStyle(RuneColors.ink4)
             }
             .padding(.horizontal, 10)
             .frame(height: 28)
@@ -625,13 +614,47 @@ struct PromptFocusView: View {
                 Capsule(style: .continuous)
                     .strokeBorder(RuneColors.line, lineWidth: 1)
             )
-            .contentShape(Capsule(style: .continuous))
+            .help(resolved.source.displayDescription)
+        } else {
+            Menu {
+                DestinationDefaultPickerMenuItems(
+                    currentSelectionID: prompt.defaultDestinationID,
+                    inheritTitle: inheritDestinationLabel,
+                    onSelect: { newID in
+                        persistNow(silent: true)
+                        model.setPromptDefaultDestination(newID, for: currentPromptSnapshot())
+                    }
+                )
+            } label: {
+                HStack(spacing: 6) {
+                    DestinationIconView(
+                        resolved: resolved,
+                        installedInfo: installedInfo,
+                        size: 13,
+                        tint: RuneColors.ink3
+                    )
+                    Text(isInherited ? "\(resolved.shortName) (folder)" : resolved.shortName)
+                        .font(RuneType.rowMeta)
+                        .foregroundStyle(isInherited ? RuneColors.ink3 : RuneColors.ink2)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(RuneColors.ink4)
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 28)
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(RuneColors.line, lineWidth: 1)
+                )
+                .contentShape(Capsule(style: .continuous))
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("\(resolved.source.displayDescription) - click to change default AI destination")
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("\(resolved.source.displayDescription) - click to change default AI destination")
     }
 
     private var folderPickerPopover: some View {

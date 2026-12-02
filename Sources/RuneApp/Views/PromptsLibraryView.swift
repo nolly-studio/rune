@@ -34,10 +34,6 @@ struct PromptsLibraryView: View {
         return model.teamSkills(forMountedVaultID: vault.id)
     }
 
-    private var isReadOnlyMountedSection: Bool {
-        activeMountedVault?.accessMode == .readOnly
-    }
-
     private var items: [PromptItem] {
         model.sortedFilteredPrompts
     }
@@ -317,7 +313,7 @@ struct PromptsLibraryView: View {
                     model.clearPromptSelection()
                 }
                 .buttonStyle(RuneChipButtonStyle(isSelected: true, height: 30, horizontalPadding: 11))
-            } else if !items.isEmpty && !isReadOnlyMountedSection {
+            } else if !items.isEmpty && activeMountedVault == nil {
                 Button {
                     model.selectedPromptIDs.removeAll()
                     model.isSelectingPrompts = true
@@ -435,7 +431,7 @@ struct PromptsLibraryView: View {
             prompt: prompt,
             showsFolder: !isFolderSection,
             isCopied: copiedID == prompt.id,
-            isSelecting: model.isSelectingPrompts && !prompt.isReadOnly,
+            isSelecting: model.isSelectingPrompts && !prompt.isFromMountedVault && !prompt.isReadOnly,
             isSelected: isSelected,
             sortOrder: model.promptSortOrder,
             usageRecord: usageRecord,
@@ -443,7 +439,7 @@ struct PromptsLibraryView: View {
             mountedVault: mountedVault,
             mountedSyncState: mountedSyncState,
             onPrimaryAction: {
-                if model.isSelectingPrompts && !prompt.isReadOnly {
+                if model.isSelectingPrompts && !prompt.isFromMountedVault && !prompt.isReadOnly {
                     model.togglePromptSelection(prompt.id)
                 } else {
                     model.openPrompt(prompt.id)

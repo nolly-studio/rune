@@ -309,7 +309,7 @@ extension AppModel {
     }
 
     func batchMoveSelectedPrompts(toFolder targetFolder: String) {
-        let targets = selectedPrompts
+        let targets = selectedPrompts.filter { !$0.isFromMountedVault && !$0.isReadOnly }
         guard !targets.isEmpty else { return }
 
         let cleanTarget = sanitizeRelativeFolderPath(targetFolder)
@@ -356,7 +356,7 @@ extension AppModel {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return }
 
-        let targets = selectedPrompts
+        let targets = selectedPrompts.filter { !$0.isFromMountedVault && !$0.isReadOnly }
         guard !targets.isEmpty else { return }
 
         markInternalWrite()
@@ -372,7 +372,7 @@ extension AppModel {
     }
 
     func batchDeleteSelectedPrompts() {
-        let targets = selectedPrompts
+        let targets = selectedPrompts.filter { !$0.isFromMountedVault && !$0.isReadOnly }
         guard !targets.isEmpty else { return }
 
         markInternalWrite()

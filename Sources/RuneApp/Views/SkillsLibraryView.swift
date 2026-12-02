@@ -81,8 +81,10 @@ struct SkillsLibraryView: View {
                     contextLoadSubtitle(stats: stats)
                         .padding(.top, 8)
 
-                    SkillAuditBanner()
-                        .padding(.top, 14)
+                    if model.skillAuditReport?.hasActionableIssues == true {
+                        SkillAuditBanner()
+                            .padding(.top, 14)
+                    }
                 }
 
                 if showsCompanionCard, !model.skills.isEmpty {

@@ -262,6 +262,7 @@ extension AppModel {
                 runtimes: runtimes
             )
             skills = try skillStore.loadSkills()
+            refreshSkillAudit()
             loadMountedVaults()
             onWatcherInputsChanged?()
             showToast("Installed “\(installed.name)” to My Skills")

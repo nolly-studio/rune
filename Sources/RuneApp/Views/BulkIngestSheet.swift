@@ -213,6 +213,7 @@ struct BulkIngestSheet: View {
                         dismiss()
                     }
                 )
+                .frame(width: 720, height: 640)
             } else {
                 VStack(spacing: 0) {
                     wizardHeader

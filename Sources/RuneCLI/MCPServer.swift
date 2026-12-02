@@ -6,7 +6,7 @@ import RuneCore
 /// Never writes diagnostic text to stdout; all protocol traffic is strictly JSON-RPC over stdout.
 enum RuneMCPServer {
     private static let serverName = "rune"
-    private static let serverVersion = "1.0.0"
+    private static let serverVersion = "1.1.0"
     private static let defaultProtocolVersion = "2024-11-05"
 
     private enum Framing {
@@ -14,7 +14,10 @@ enum RuneMCPServer {
         case contentLength
     }
 
-    static func run(service: RuneVaultAgentService) {
+    static func run(
+        service: RuneVaultAgentService,
+        backends: RuneControlBackends = .default
+    ) {
         let stdin = FileHandle.standardInput
         var buffer = Data()
 
@@ -27,7 +30,7 @@ enum RuneMCPServer {
             buffer.append(chunk)
 
             while let (messageData, framing) = extractNextMessage(from: &buffer) {
-                if let responseData = handleMessage(messageData, service: service) {
+                if let responseData = handleMessage(messageData, service: service, backends: backends) {
                     writeMessage(responseData, framing: framing)
                 }
             }
@@ -102,7 +105,11 @@ enum RuneMCPServer {
 
     // MARK: - JSON-RPC 2.0 Dispatch
 
-    private static func handleMessage(_ data: Data, service: RuneVaultAgentService) -> Data? {
+    private static func handleMessage(
+        _ data: Data,
+        service: RuneVaultAgentService,
+        backends: RuneControlBackends
+    ) -> Data? {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return encodeJSONRPCError(id: NSNull(), code: -32700, message: "Parse error")
         }
@@ -146,7 +153,7 @@ enum RuneMCPServer {
                 return encodeJSONRPCError(id: requestID, code: -32602, message: "Missing tool name")
             }
             let args = params["arguments"] as? [String: Any] ?? [:]
-            let result = executeTool(name: name, arguments: args, service: service)
+            let result = executeTool(name: name, arguments: args, service: service, backends: backends)
             return encodeJSONRPCResult(id: requestID, result: result)
 
         default:
@@ -284,6 +291,118 @@ enum RuneMCPServer {
                     "type": "object",
                     "properties": [:]
                 ]
+            ],
+            [
+                "name": "rune_list_profiles",
+                "description": "List saved Rune skill profiles with active indicator, skill mode counts, default unlisted mode, and whether MCP server states are included.",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [:]
+                ]
+            ],
+            [
+                "name": "rune_apply_profile",
+                "description": "Apply a saved Rune profile by exact ID, name, or unique prefix. Supports dry-run diff preview and optional skills-only or MCP-only filtering.",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "name_or_id": ["type": "string", "description": "Profile ID, exact name, or unique name prefix"],
+                        "skills_only": ["type": "boolean", "description": "Only apply skill mode overrides (leave MCP servers unchanged)"],
+                        "mcp_only": ["type": "boolean", "description": "Only apply MCP server states (leave skill modes unchanged)"],
+                        "dry_run": ["type": "boolean", "description": "Return the exact diff of changes without modifying disk"]
+                    ],
+                    "required": ["name_or_id"]
+                ]
+            ],
+            [
+                "name": "rune_save_profile",
+                "description": "Snapshot current active Claude skill modes (and optionally MCP server enablement) as a named Rune profile.",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "name": ["type": "string", "description": "Profile name"],
+                        "include_mcp": ["type": "boolean", "description": "Also snapshot per-harness MCP server enablement states"],
+                        "overwrite": ["type": "boolean", "description": "Replace an existing profile with the same name"]
+                    ],
+                    "required": ["name"]
+                ]
+            ],
+            [
+                "name": "rune_set_skill_mode",
+                "description": "Set the Claude Code auto-trigger mode for one or more skills (matched by folder slug or frontmatter name).",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "skills": ["type": "array", "items": ["type": "string"], "description": "Skill slugs or names to update"],
+                        "mode": ["type": "string", "description": "Target mode: 'on', 'name-only' ('name'), 'user-invocable-only' ('slash'), or 'off'"]
+                    ],
+                    "required": ["skills", "mode"]
+                ]
+            ],
+            [
+                "name": "rune_link_skill",
+                "description": "Link or safely unlink a canonical skill (~/.agents/skills) across AI runtimes (claude, codex, cursor, gemini). Protects non-symlink local folders.",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "skill": ["type": "string", "description": "Skill folder slug or frontmatter name"],
+                        "runtimes": ["type": "array", "items": ["type": "string"], "description": "Target runtimes: claude, codex, cursor, gemini"],
+                        "enabled": ["type": "boolean", "description": "True to symlink into runtimes, false to remove symlinks"]
+                    ],
+                    "required": ["skill", "runtimes", "enabled"]
+                ]
+            ],
+            [
+                "name": "rune_audit_skills",
+                "description": "Run local static health and trigger-overlap audit across installed skills, optionally filtering by minimum severity or pruning orphan overrides.",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "min_severity": ["type": "string", "description": "Optional minimum severity filter: 'error', 'warning', or 'info'"],
+                        "fix_orphans": ["type": "boolean", "description": "Prune stale skillOverrides entries for uninstalled skills before auditing"]
+                    ]
+                ]
+            ],
+            [
+                "name": "rune_list_mcps",
+                "description": "List configured MCP servers across AI harnesses with transport, harness states, token estimates, and env key names (all secret values strictly scrubbed).",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "harness": ["type": "string", "description": "Optional harness filter: claude-desktop, claude-code, cursor, codex, gemini"]
+                    ]
+                ]
+            ],
+            [
+                "name": "rune_toggle_mcp",
+                "description": "Enable or disable (stash) an MCP server in a specific harness or across all configured harnesses.",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "server": ["type": "string", "description": "MCP server name"],
+                        "harness": ["type": "string", "description": "Target harness (claude-desktop, claude-code, cursor, codex, gemini) or 'all'"],
+                        "enabled": ["type": "boolean", "description": "True to enable, false to disable/stash"]
+                    ],
+                    "required": ["server", "harness", "enabled"]
+                ]
+            ],
+            [
+                "name": "rune_list_vaults",
+                "description": "List secondary/team mounted prompt vaults with access mode, sync state, and prompt/skill counts.",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [:]
+                ]
+            ],
+            [
+                "name": "rune_sync_vault",
+                "description": "Sync one mounted Git-backed vault by ID or name, or sync all enabled Git-backed mounted vaults when omitted.",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "id_or_name": ["type": "string", "description": "Optional mounted vault ID or name; omit to sync all"]
+                    ]
+                ]
             ]
         ]
     }
@@ -291,7 +410,8 @@ enum RuneMCPServer {
     private static func executeTool(
         name: String,
         arguments: [String: Any],
-        service: RuneVaultAgentService
+        service: RuneVaultAgentService,
+        backends: RuneControlBackends
     ) -> [String: Any] {
         do {
             let payloadJSON: String
@@ -394,6 +514,109 @@ enum RuneMCPServer {
 
             case "rune_list_skills":
                 let res = try service.listSkills()
+                payloadJSON = try encodePrettyJSON(res)
+
+            case "rune_list_profiles":
+                let res = try service.listProfiles(backends: backends)
+                payloadJSON = try encodePrettyJSON(res)
+
+            case "rune_apply_profile":
+                guard let nameOrID = arguments["name_or_id"] as? String else {
+                    return toolError("Missing required parameter 'name_or_id'.")
+                }
+                let res = try service.applyProfile(
+                    nameOrID: nameOrID,
+                    skillsOnly: (arguments["skills_only"] as? Bool) ?? false,
+                    mcpOnly: (arguments["mcp_only"] as? Bool) ?? false,
+                    dryRun: (arguments["dry_run"] as? Bool) ?? false,
+                    backends: backends
+                )
+                payloadJSON = try encodePrettyJSON(res)
+
+            case "rune_save_profile":
+                guard let profileName = arguments["name"] as? String else {
+                    return toolError("Missing required parameter 'name'.")
+                }
+                let res = try service.saveProfile(
+                    name: profileName,
+                    includeMCP: (arguments["include_mcp"] as? Bool) ?? false,
+                    overwrite: (arguments["overwrite"] as? Bool) ?? false,
+                    backends: backends
+                )
+                payloadJSON = try encodePrettyJSON(res)
+
+            case "rune_set_skill_mode":
+                guard let skills = arguments["skills"] as? [String], !skills.isEmpty,
+                      let rawMode = arguments["mode"] as? String else {
+                    return toolError("Missing required parameters 'skills' (non-empty array) and 'mode'.")
+                }
+                let mode = try RuneVaultAgentService.parseSkillMode(rawMode)
+                let res = try service.setSkillModes(skills: skills, mode: mode)
+                payloadJSON = try encodePrettyJSON(res)
+
+            case "rune_link_skill":
+                guard let skill = arguments["skill"] as? String,
+                      let rawRuntimes = arguments["runtimes"] as? [String], !rawRuntimes.isEmpty,
+                      let enabled = arguments["enabled"] as? Bool else {
+                    return toolError("Missing required parameters 'skill', 'runtimes' (non-empty array), and 'enabled'.")
+                }
+                let runtimes = try rawRuntimes.map(RuneVaultAgentService.parseAgentRuntime)
+                let res = try service.linkSkill(slugOrName: skill, runtimes: runtimes, enabled: enabled)
+                payloadJSON = try encodePrettyJSON(res)
+
+            case "rune_audit_skills":
+                let minSeverity: SkillAuditSeverity?
+                if let rawSeverity = arguments["min_severity"] as? String,
+                   !rawSeverity.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    minSeverity = try RuneVaultAgentService.parseAuditSeverity(rawSeverity)
+                } else {
+                    minSeverity = nil
+                }
+                let res = try service.auditSkills(
+                    minSeverity: minSeverity,
+                    fixOrphans: (arguments["fix_orphans"] as? Bool) ?? false,
+                    backends: backends
+                )
+                payloadJSON = try encodePrettyJSON(res)
+
+            case "rune_list_mcps":
+                let harness: MCPHarness?
+                if let rawHarness = arguments["harness"] as? String,
+                   !rawHarness.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    harness = try RuneVaultAgentService.parseMCPHarness(rawHarness)
+                } else {
+                    harness = nil
+                }
+                let res = try service.listMCPs(harness: harness, backends: backends)
+                payloadJSON = try encodePrettyJSON(res)
+
+            case "rune_toggle_mcp":
+                guard let server = arguments["server"] as? String,
+                      let rawHarness = arguments["harness"] as? String,
+                      let enabled = arguments["enabled"] as? Bool else {
+                    return toolError("Missing required parameters 'server', 'harness', and 'enabled'.")
+                }
+                let trimmedHarness = rawHarness.trimmingCharacters(in: .whitespacesAndNewlines)
+                let allHarnesses = trimmedHarness.lowercased() == "all"
+                let parsedHarness = allHarnesses ? nil : try RuneVaultAgentService.parseMCPHarness(trimmedHarness)
+                let res = try service.toggleMCP(
+                    server: server,
+                    harness: parsedHarness,
+                    allHarnesses: allHarnesses,
+                    enabled: enabled,
+                    backends: backends
+                )
+                payloadJSON = try encodePrettyJSON(res)
+
+            case "rune_list_vaults":
+                let res = try service.listVaults(backends: backends)
+                payloadJSON = try encodePrettyJSON(res)
+
+            case "rune_sync_vault":
+                let res = try service.syncVault(
+                    idOrName: arguments["id_or_name"] as? String,
+                    backends: backends
+                )
                 payloadJSON = try encodePrettyJSON(res)
 
             default:

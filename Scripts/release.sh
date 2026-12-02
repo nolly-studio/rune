@@ -63,10 +63,12 @@ xcrun notarytool submit "$DMG_PATH" --keychain-profile "$NOTARY_PROFILE" --wait
 echo "▸ Stapling notarization ticket..."
 xcrun stapler staple "$DMG_PATH"
 xcrun stapler staple "$APP_BUNDLE"
+cp "$DMG_PATH" "$ROOT_DIR/build/Rune.dmg"
 
 echo "▸ Verifying Gatekeeper acceptance..."
 spctl --assess --type execute -vv "$APP_BUNDLE"
 spctl --assess --type open --context context:primary-signature -vv "$DMG_PATH"
+spctl --assess --type open --context context:primary-signature -vv "$ROOT_DIR/build/Rune.dmg"
 
 echo ""
 echo "✓ Release ready: $DMG_PATH"

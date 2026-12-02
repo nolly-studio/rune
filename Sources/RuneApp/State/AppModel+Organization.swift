@@ -57,7 +57,14 @@ extension AppModel {
                 sort: promptSortOrder,
                 usage: usageRecords
             )
-        case .prompts, .skills:
+        case .mountedVault(let vaultID):
+            return SearchEngine.filterPrompts(
+                mountedPromptsByVaultID[vaultID] ?? [],
+                query: query,
+                sort: promptSortOrder,
+                usage: usageRecords
+            )
+        case .prompts, .skills, .mcps:
             return SearchEngine.filterPrompts(
                 prompts,
                 query: query,

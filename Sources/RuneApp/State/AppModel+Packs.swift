@@ -65,6 +65,8 @@ extension AppModel {
             }
         case .skill:
             return []
+        case .setupBundle(_, _, let items, _):
+            return items
         }
     }
 
@@ -72,6 +74,8 @@ extension AppModel {
         switch target {
         case .skill:
             return 1
+        case .setupBundle(_, let skills, let items, let mcpServers):
+            return max(1, skills.count + items.count + mcpServers.count)
         case .prompt, .prompts, .folder:
             return resolvedPrompts(for: target).count
         }
@@ -112,6 +116,46 @@ extension AppModel {
                 description: skill.description,
                 author: nil
             )
+        case .setupBundle(let profile, let skills, let items, let mcpServers):
+            let base = PromptPackCodec.makeBundle(
+                prompts: items,
+                skills: skills,
+                name: profile.name,
+                description: "Setup bundle exported from Rune",
+                author: nil
+            )
+            let profileEntry = RunePackBundle.ProfileEntry(
+                name: profile.name,
+                modes: profile.modes,
+                defaultUnlistedMode: profile.defaultUnlistedMode,
+                mcpStates: profile.mcpStates
+            )
+            let mcpEntries = mcpServers.map { server in
+                let placeholders = Dictionary(
+                    uniqueKeysWithValues: server.envKeys.map { ($0, SecretScrubber.placeholder(forKey: $0)) }
+                )
+                return RunePackBundle.MCPServerEntry(
+                    name: server.name,
+                    transport: server.transport,
+                    command: server.command,
+                    args: server.args,
+                    url: server.url,
+                    envPlaceholders: placeholders,
+                    harnesses: server.enabledHarnesses.map(\.rawValue)
+                )
+            }
+            return RunePackBundle(
+                version: RunePackBundle.currentVersion,
+                kind: .setup,
+                name: base.name,
+                description: base.description,
+                author: base.author,
+                createdAt: base.createdAt,
+                prompts: base.prompts,
+                skills: base.skills,
+                profile: profileEntry,
+                mcpServers: mcpEntries
+            )
         }
     }
 
@@ -143,6 +187,18 @@ extension AppModel {
             snippet = PromptPackCodec.formatForChatShare(prompts: items, title: folder)
         case .skill(let skill):
             snippet = PromptPackCodec.formatForChatShare(skill: skill)
+        case .setupBundle(let profile, let skills, let items, let mcpServers):
+            var lines: [String] = ["## \(profile.name) Setup"]
+            if !skills.isEmpty {
+                lines.append("**Skills (\(skills.count)):** " + skills.map(\.name).joined(separator: ", "))
+            }
+            if !items.isEmpty {
+                lines.append("**Prompts (\(items.count)):** " + items.map(\.title).joined(separator: ", "))
+            }
+            if !mcpServers.isEmpty {
+                lines.append("**MCP Servers (\(mcpServers.count)):** " + mcpServers.map(\.name).joined(separator: ", "))
+            }
+            snippet = lines.joined(separator: "\n")
         }
 
         guard !snippet.isEmpty else {
@@ -224,7 +280,7 @@ extension AppModel {
                 errorBannerMessage = error.localizedDescription
             }
 
-        case .prompts, .folder:
+        case .prompts, .folder, .setupBundle:
             let items = resolvedPrompts(for: target)
             guard !items.isEmpty else {
                 showToast("No prompts to export")

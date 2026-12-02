@@ -13,10 +13,12 @@ enum WorkspaceLibrary: String, CaseIterable, Identifiable {
 
 enum WorkspaceSection: Hashable {
     case skills
+    case mcps
     case prompts
     case pinned
     case folder(String)
     case tag(String)
+    case mountedVault(String)
 }
 
 extension WorkspaceSection {
@@ -24,16 +26,19 @@ extension WorkspaceSection {
     var storageKey: String {
         switch self {
         case .skills: return "skills"
+        case .mcps: return "mcps"
         case .prompts: return "prompts"
         case .pinned: return "pinned"
         case .folder(let name): return "folder:" + name
         case .tag(let name): return "tag:" + name
+        case .mountedVault(let id): return "mountedVault:" + id
         }
     }
 
     init?(storageKey: String) {
         switch storageKey {
         case "skills": self = .skills
+        case "mcps": self = .mcps
         case "prompts": self = .prompts
         case "pinned": self = .pinned
         default:
@@ -41,6 +46,8 @@ extension WorkspaceSection {
                 self = .folder(String(storageKey.dropFirst("folder:".count)))
             } else if storageKey.hasPrefix("tag:") {
                 self = .tag(String(storageKey.dropFirst("tag:".count)))
+            } else if storageKey.hasPrefix("mountedVault:") {
+                self = .mountedVault(String(storageKey.dropFirst("mountedVault:".count)))
             } else {
                 return nil
             }
@@ -52,11 +59,13 @@ extension WorkspaceSection {
 enum FocusTarget: Hashable {
     case prompt(String)
     case skill(String)
+    case mcpServer(String)
 
     var storageKey: String {
         switch self {
         case .prompt(let id): return "prompt:" + id
         case .skill(let id): return "skill:" + id
+        case .mcpServer(let id): return "mcpServer:" + id
         }
     }
 
@@ -65,6 +74,8 @@ enum FocusTarget: Hashable {
             self = .prompt(String(storageKey.dropFirst("prompt:".count)))
         } else if storageKey.hasPrefix("skill:") {
             self = .skill(String(storageKey.dropFirst("skill:".count)))
+        } else if storageKey.hasPrefix("mcpServer:") {
+            self = .mcpServer(String(storageKey.dropFirst("mcpServer:".count)))
         } else {
             return nil
         }
@@ -187,7 +198,7 @@ final class AppModel {
     var section: WorkspaceSection {
         didSet {
             UserDefaults.standard.set(section.storageKey, forKey: Self.sectionKey)
-            if section != .skills {
+            if section != .skills && section != .mcps {
                 lastPromptsSection = section
             }
         }
@@ -295,6 +306,19 @@ final class AppModel {
     // Packs & Share (Wave 2 — Lane 4)
     var showStarterPacksSheet: Bool = false
     var exportTarget: ExportTarget? = nil
+
+    // v1.1 MCP Servers, Skill Audit, Mounted Vaults & Setup Bundles
+    var mcpServers: [MCPServerRecord] = []
+    var selectedMCPHarnessFilter: MCPHarness? = nil
+    var showAddMCPSheet: Bool = false
+    var skillAuditReport: SkillAuditReport? = nil
+    var showSkillAuditSheet: Bool = false
+    var mountedVaults: [MountedVault] = []
+    var mountedPromptsByVaultID: [String: [PromptItem]] = [:]
+    var mountedTeamSkills: [TeamSkillCandidate] = []
+    var vaultSyncStateByID: [String: VaultSyncState] = [:]
+    var showMountedVaultSheet: Bool = false
+    var pendingSetupBundleProfile: SkillProfile? = nil
 
     // Library Organization & Sync (Wave 2 — Lane 5)
     var promptSortOrder: PromptSortOrder {
@@ -424,7 +448,7 @@ final class AppModel {
             self.showOnboardingSheet = true
         }
 
-        if section != .skills {
+        if section != .skills && section != .mcps {
             lastPromptsSection = section
         }
         // Never eagerly create a default vault folder before first-run onboarding finishes
@@ -453,7 +477,9 @@ final class AppModel {
                 prompt.tags.contains { $0.lowercased() == lowered }
             }
             return SearchEngine.filterPrompts(tagged, query: searchQuery)
-        case .prompts, .skills:
+        case .mountedVault(let vaultID):
+            return SearchEngine.filterPrompts(mountedPromptsByVaultID[vaultID] ?? [], query: searchQuery)
+        case .prompts, .skills, .mcps:
             return SearchEngine.filterPrompts(prompts, query: searchQuery)
         }
     }
@@ -468,12 +494,25 @@ final class AppModel {
 
     var focusedPrompt: PromptItem? {
         guard case .prompt(let id) = focus else { return nil }
-        return prompts.first(where: { $0.id == id })
+        if let primary = prompts.first(where: { $0.id == id }) {
+            return primary
+        }
+        for vaultPrompts in mountedPromptsByVaultID.values {
+            if let mounted = vaultPrompts.first(where: { $0.id == id }) {
+                return mounted
+            }
+        }
+        return nil
     }
 
     var focusedSkill: Skill? {
         guard case .skill(let id) = focus else { return nil }
         return skills.first(where: { $0.id == id })
+    }
+
+    var focusedMCPServer: MCPServerRecord? {
+        guard case .mcpServer(let id) = focus else { return nil }
+        return mcpServers.first(where: { $0.id == id })
     }
 
     var pinnedPrompts: [PromptItem] {
@@ -484,10 +523,13 @@ final class AppModel {
     var sectionTitle: String {
         switch section {
         case .skills: return "Skills"
+        case .mcps: return "MCP Servers"
         case .prompts: return "Prompts"
         case .pinned: return "Pinned"
         case .folder(let name): return name
         case .tag(let name): return "#\(name)"
+        case .mountedVault(let vaultID):
+            return mountedVaults.first(where: { $0.id == vaultID })?.name ?? "Mounted Vault"
         }
     }
 
@@ -504,7 +546,7 @@ final class AppModel {
     }
 
     var library: WorkspaceLibrary {
-        section == .skills ? .skills : .prompts
+        (section == .skills || section == .mcps) ? .skills : .prompts
     }
 
     /// The profile the current skill modes amount to, so it stays right after a relaunch or an outside edit.
@@ -557,7 +599,7 @@ final class AppModel {
         refreshLoginItemStatus()
 
         // A focus target or folder that no longer exists on disk falls back to the library
-        if focus != nil, focusedPrompt == nil, focusedSkill == nil {
+        if focus != nil, focusedPrompt == nil, focusedSkill == nil, focusedMCPServer == nil {
             focus = nil
         }
         if !isReachable(section) {
@@ -601,7 +643,9 @@ final class AppModel {
             return allFolderPaths.contains(name)
         case .tag(let name):
             return allTagSummaries.contains { $0.name.caseInsensitiveCompare(name) == .orderedSame }
-        case .skills, .prompts, .pinned:
+        case .mountedVault(let vaultID):
+            return mountedVaults.contains { $0.id == vaultID && $0.isEnabled }
+        case .skills, .mcps, .prompts, .pinned:
             return true
         }
     }

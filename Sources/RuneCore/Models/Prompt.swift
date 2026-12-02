@@ -140,7 +140,11 @@ public struct VariableStatePayload: Codable, Equatable, Sendable {
 }
 
 public struct PromptItem: Identifiable, Equatable, Sendable {
-    public let id: String          // relative vault path (e.g. "Engineering/arch-review.md")
+    public static let primaryVaultID = "primary"
+
+    public let id: String          // Primary: "Engineering/arch.md"; Secondary: "vault:<vaultID>::Engineering/arch.md"
+    public var vaultID: String
+    public var isReadOnly: Bool
     public var title: String
     public var folder: String      // "" for vault root, or folder path like "Engineering"
     public var tags: [String]
@@ -159,9 +163,13 @@ public struct PromptItem: Identifiable, Equatable, Sendable {
         body: String,
         fileURL: URL,
         updatedAt: Date = Date(),
-        extraFrontmatter: [String: String] = [:]
+        extraFrontmatter: [String: String] = [:],
+        vaultID: String = PromptItem.primaryVaultID,
+        isReadOnly: Bool = false
     ) {
         self.id = id
+        self.vaultID = vaultID
+        self.isReadOnly = isReadOnly
         self.title = title
         self.folder = folder
         self.tags = tags
@@ -172,6 +180,13 @@ public struct PromptItem: Identifiable, Equatable, Sendable {
         self.extraFrontmatter = extraFrontmatter
     }
 
+    public static func namespacedID(vaultID: String, relativePath: String) -> String {
+        if vaultID == primaryVaultID {
+            return relativePath
+        }
+        return "vault:\(vaultID)::\(relativePath)"
+    }
+
     public var variables: [PromptVariable] {
         PromptTemplateEngine.extractVariables(from: body)
     }
@@ -180,8 +195,14 @@ public struct PromptItem: Identifiable, Equatable, Sendable {
         !variables.isEmpty
     }
 
+    /// Vault-relative Markdown path even when `id` is namespaced for a secondary mounted vault.
     public var relativePath: String {
-        id
+        guard id.hasPrefix("vault:"), let sep = id.range(of: "::") else { return id }
+        return String(id[sep.upperBound...])
+    }
+
+    public var isFromMountedVault: Bool {
+        vaultID != Self.primaryVaultID
     }
 
     /// Optional per-prompt default AI destination stored cleanly in YAML frontmatter as `target:`.

@@ -74,8 +74,9 @@ struct PromptsLibraryView: View {
         let noun = count == 1 ? "prompt" : "prompts"
         if isSectionEmpty {
             switch model.section {
-            case .prompts, .skills: return "Everything you reuse with AI, in one place"
+            case .prompts, .skills, .mcps: return "Everything you reuse with AI, in one place"
             case .pinned: return "The prompts you reach for most"
+            case .mountedVault: return "No prompts in this mounted vault yet"
             case .folder, .tag: return ""
             }
         }
@@ -89,7 +90,12 @@ struct PromptsLibraryView: View {
             return "\(count) \(noun) in this folder"
         case .tag:
             return "\(count) \(noun) with this tag"
-        case .prompts, .skills:
+        case .mountedVault(let vaultID):
+            if let vault = model.mountedVaults.first(where: { $0.id == vaultID }), vault.accessMode == .readOnly {
+                return "\(count) \(noun) · Read-only vault"
+            }
+            return "\(count) \(noun) in mounted vault"
+        case .prompts, .skills, .mcps:
             let folders = model.allFolderPaths.count
             let total = model.prompts.count
             let promptWord = total == 1 ? "prompt" : "prompts"

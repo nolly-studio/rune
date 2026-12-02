@@ -24,7 +24,7 @@ struct ExportShareSheet: View {
         switch target {
         case .prompt, .skill:
             return false
-        case .prompts, .folder:
+        case .prompts, .folder, .setupBundle:
             return true
         }
     }
@@ -35,6 +35,7 @@ struct ExportShareSheet: View {
         case .prompts: return "square.stack"
         case .folder: return "folder"
         case .skill: return "bolt"
+        case .setupBundle: return "shippingbox"
         }
     }
 
@@ -59,6 +60,19 @@ struct ExportShareSheet: View {
                 return "Agent skill · SKILL.md"
             }
             return "Agent skill · SKILL.md + \(skill.supportingFiles.count) \(skill.supportingFiles.count == 1 ? "file" : "files")"
+
+        case .setupBundle(_, let skills, let prompts, let mcpServers):
+            var parts: [String] = ["Setup bundle"]
+            if !skills.isEmpty {
+                parts.append("\(skills.count) \(skills.count == 1 ? "skill" : "skills")")
+            }
+            if !prompts.isEmpty {
+                parts.append("\(prompts.count) \(prompts.count == 1 ? "prompt" : "prompts")")
+            }
+            if !mcpServers.isEmpty {
+                parts.append("\(mcpServers.count) \(mcpServers.count == 1 ? "MCP" : "MCPs")")
+            }
+            return parts.joined(separator: " · ")
         }
     }
 

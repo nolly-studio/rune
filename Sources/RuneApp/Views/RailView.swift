@@ -75,10 +75,7 @@ struct RailView: View {
         .frame(maxHeight: .infinity, alignment: .top)
         .background(RuneColors.rail)
         .onAppear {
-            model.loadUsageAndFolders()
-        }
-        .onChange(of: model.prompts) { _, _ in
-            model.refreshFolderTree()
+            model.loadUsageAndFoldersIfNeeded()
         }
         .onChange(of: model.vaultStore.vaultURL) { _, _ in
             model.loadUsageAndFolders()
@@ -1160,7 +1157,6 @@ private struct VaultSwitcher: View {
             }
             Button("Reload from Disk") {
                 model.reloadAll()
-                model.loadUsageAndFolders()
                 model.showToast("Reloaded from disk")
             }
             Divider()

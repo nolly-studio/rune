@@ -1,26 +1,27 @@
 import AppKit
 import CryptoKit
 import ImageIO
-import Observation
 import RuneCore
 
-/// Pictures for prompt sources: memory, then a disk cache, then the network. Failures are remembered for a
-/// while, so a missing picture costs one request rather than one per scroll.
+/// Pictures for prompt sources: memory (`NSCache`), then a disk cache, then the network.
+/// Failures are remembered for a while, so a missing picture costs one request rather than one per scroll.
+/// Intentionally non-`@Observable`: individual `PromptAvatar` views receive their resolved `NSImage`
+/// directly instead of broadcasting invalidations to every visible row whenever any image loads.
 @MainActor
-@Observable
 final class SourceAvatarStore {
     static let shared = SourceAvatarStore()
 
-    private enum State {
-        case loaded(NSImage)
-        case missing
-    }
-
     private static let maxMemoryEntries = 256
-    private var states: [URL: State] = [:]
-    @ObservationIgnored private var insertionOrder: [URL] = []
-    @ObservationIgnored private var inFlight: [URL: Task<SourceAvatarFetchOutcome, Never>] = [:]
-    @ObservationIgnored private let loader = SourceAvatarLoader()
+    private static let maxMissingEntries = 512
+
+    private let imageCache: NSCache<NSURL, NSImage> = {
+        let cache = NSCache<NSURL, NSImage>()
+        cache.countLimit = maxMemoryEntries
+        return cache
+    }()
+    private var missingURLs: Set<URL> = []
+    private var inFlight: [URL: Task<SourceAvatarFetchOutcome, Never>] = [:]
+    private let loader = SourceAvatarLoader()
 
     private init() {}
 
@@ -29,25 +30,29 @@ final class SourceAvatarStore {
             task.cancel()
         }
         inFlight.removeAll()
-        states.removeAll()
-        insertionOrder.removeAll()
+        imageCache.removeAllObjects()
+        missingURLs.removeAll()
     }
 
-    /// The first picture already known among the candidates.
+    /// The first picture already known in memory among the candidates.
     func image(for urls: [URL]) -> NSImage? {
         for url in urls {
-            if case .loaded(let image) = states[url] { return image }
+            if let img = imageCache.object(forKey: url as NSURL) {
+                return img
+            }
         }
         return nil
     }
 
-    /// Tries each candidate in turn and stops at the first one that has a picture.
-    func load(_ urls: [URL]) async {
+    /// Tries each candidate in turn and returns the first loaded picture (if any).
+    @discardableResult
+    func load(_ urls: [URL]) async -> NSImage? {
         for url in urls {
-            switch states[url] {
-            case .loaded: return
-            case .missing: continue
-            case nil: break
+            if let existing = imageCache.object(forKey: url as NSURL) {
+                return existing
+            }
+            if missingURLs.contains(url) {
+                continue
             }
             let task = inFlight[url] ?? Task { [loader] in
                 await loader.fetch(url: url)
@@ -57,26 +62,20 @@ final class SourceAvatarStore {
             inFlight[url] = nil
             switch outcome {
             case .image(let cgImage):
-                recordState(.loaded(NSImage(cgImage: cgImage, size: .zero)), for: url)
-                return
+                let nsImage = NSImage(cgImage: cgImage, size: .zero)
+                imageCache.setObject(nsImage, forKey: url as NSURL)
+                return nsImage
             case .permanentMiss:
-                recordState(.missing, for: url)
+                if missingURLs.count >= Self.maxMissingEntries {
+                    missingURLs.removeAll(keepingCapacity: true)
+                }
+                missingURLs.insert(url)
             case .transientFailure:
                 // Never permanently cache offline/rate-limit/5xx failures in memory
                 continue
             }
         }
-    }
-
-    private func recordState(_ state: State, for url: URL) {
-        if states[url] == nil {
-            insertionOrder.append(url)
-            if insertionOrder.count > Self.maxMemoryEntries {
-                let oldest = insertionOrder.removeFirst()
-                states.removeValue(forKey: oldest)
-            }
-        }
-        states[url] = state
+        return nil
     }
 }
 

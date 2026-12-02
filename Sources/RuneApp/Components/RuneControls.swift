@@ -450,6 +450,11 @@ struct ContextLoadMeter: View {
     let band: ContextLoadBand
     var compact: Bool = false
 
+    private static let heavyTint = RuneColors.adaptive(
+        light: NSColor(srgbRed: 0.76, green: 0.25, blue: 0.22, alpha: 1),
+        dark: NSColor(srgbRed: 0.91, green: 0.46, blue: 0.43, alpha: 1)
+    )
+
     private var activeTint: Color {
         switch band {
         case .zero:
@@ -459,10 +464,7 @@ struct ContextLoadMeter: View {
         case .moderate:
             return RuneColors.statusLimited
         case .heavy:
-            return RuneColors.adaptive(
-                light: NSColor(srgbRed: 0.76, green: 0.25, blue: 0.22, alpha: 1),
-                dark: NSColor(srgbRed: 0.91, green: 0.46, blue: 0.43, alpha: 1)
-            )
+            return Self.heavyTint
         }
     }
 
@@ -753,9 +755,100 @@ extension View {
 
 // MARK: - Dates
 
+@MainActor
 enum RuneDates {
+    private static var initializedObservers = false
+    private static var todayStart: TimeInterval = 0
+    private static var tomorrowStart: TimeInterval = 0
+    private static var yesterdayStart: TimeInterval = 0
+    private static var currentYear: Int = 0
+    private static var dayLabelCache: [Int: String] = [:]
+    private static var timeLabelCache: [Int: String] = [:]
+
+    private static let sameYearDayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.setLocalizedDateFormatFromTemplate("EEEMMMd")
+        return f
+    }()
+
+    private static let otherYearDayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.setLocalizedDateFormatFromTemplate("MMMdyyyy")
+        return f
+    }()
+
+    private static let shortTimeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateStyle = .none
+        f.timeStyle = .short
+        return f
+    }()
+
+    private static func ensureFreshReference(now: Date = Date()) {
+        if !initializedObservers {
+            initializedObservers = true
+            let center = NotificationCenter.default
+            let invalidate: @Sendable (Notification) -> Void = { _ in
+                Task { @MainActor in
+                    RuneDates.resetCaches()
+                }
+            }
+            center.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: nil, using: invalidate)
+            center.addObserver(forName: NSLocale.currentLocaleDidChangeNotification, object: nil, queue: nil, using: invalidate)
+            center.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: nil, using: invalidate)
+        }
+        let nowSec = now.timeIntervalSinceReferenceDate
+        if tomorrowStart == 0 || nowSec >= tomorrowStart || nowSec < todayStart {
+            let cal = Calendar.autoupdatingCurrent
+            let start = cal.startOfDay(for: now)
+            todayStart = start.timeIntervalSinceReferenceDate
+            tomorrowStart = cal.date(byAdding: .day, value: 1, to: start)?.timeIntervalSinceReferenceDate ?? (todayStart + 86_400)
+            yesterdayStart = cal.date(byAdding: .day, value: -1, to: start)?.timeIntervalSinceReferenceDate ?? (todayStart - 86_400)
+            currentYear = cal.component(.year, from: now)
+            dayLabelCache.removeAll(keepingCapacity: true)
+        }
+    }
+
+    private static func resetCaches() {
+        todayStart = 0
+        tomorrowStart = 0
+        yesterdayStart = 0
+        dayLabelCache.removeAll(keepingCapacity: true)
+        timeLabelCache.removeAll(keepingCapacity: true)
+        sameYearDayFormatter.locale = Locale.autoupdatingCurrent
+        sameYearDayFormatter.timeZone = TimeZone.autoupdatingCurrent
+        otherYearDayFormatter.locale = Locale.autoupdatingCurrent
+        otherYearDayFormatter.timeZone = TimeZone.autoupdatingCurrent
+        shortTimeFormatter.locale = Locale.autoupdatingCurrent
+        shortTimeFormatter.timeZone = TimeZone.autoupdatingCurrent
+    }
+
     /// Group heading for a prompt's last edit: Today, Yesterday, then "Wed, Nov 25".
-    static func dayLabel(for date: Date, calendar: Calendar = .current, now: Date = Date()) -> String {
+    static func dayLabel(for date: Date) -> String {
+        ensureFreshReference()
+        let sec = date.timeIntervalSinceReferenceDate
+        if sec >= todayStart && sec < tomorrowStart { return "Today" }
+        if sec >= yesterdayStart && sec < todayStart { return "Yesterday" }
+
+        let cal = Calendar.autoupdatingCurrent
+        let dayKey = Int(cal.startOfDay(for: date).timeIntervalSinceReferenceDate)
+        if let cached = dayLabelCache[dayKey] {
+            return cached
+        }
+        let label: String
+        if cal.component(.year, from: date) == currentYear {
+            label = sameYearDayFormatter.string(from: date)
+        } else {
+            label = otherYearDayFormatter.string(from: date)
+        }
+        if dayLabelCache.count > 1_024 {
+            dayLabelCache.removeAll(keepingCapacity: true)
+        }
+        dayLabelCache[dayKey] = label
+        return label
+    }
+
+    static func dayLabel(for date: Date, calendar: Calendar, now: Date) -> String {
         if calendar.isDateInToday(date) { return "Today" }
         if calendar.isDateInYesterday(date) { return "Yesterday" }
         if calendar.component(.year, from: date) == calendar.component(.year, from: now) {
@@ -765,6 +858,16 @@ enum RuneDates {
     }
 
     static func timeLabel(for date: Date) -> String {
-        date.formatted(date: .omitted, time: .shortened)
+        ensureFreshReference()
+        let minuteKey = Int(floor(date.timeIntervalSinceReferenceDate / 60.0))
+        if let cached = timeLabelCache[minuteKey] {
+            return cached
+        }
+        let label = shortTimeFormatter.string(from: date)
+        if timeLabelCache.count > 4_096 {
+            timeLabelCache.removeAll(keepingCapacity: true)
+        }
+        timeLabelCache[minuteKey] = label
+        return label
     }
 }

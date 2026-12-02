@@ -31,7 +31,17 @@ extension PromptVaultStore {
     /// Scans all non-hidden subdirectories in `vaultURL` (including empty folders) and merges with
     /// prompt folder paths to build a sorted recursive tree with inclusive `promptCount`.
     public func buildFolderTree(prompts: [PromptItem]) -> [VaultFolderNode] {
-        var folderPaths = scanDiskFolderPaths()
+        buildFolderTree(prompts: prompts, diskFolders: scanDiskFolders())
+    }
+
+    /// Scans all non-hidden subdirectories on disk under `vaultURL`.
+    public func scanDiskFolders() -> Set<String> {
+        scanDiskFolderPaths()
+    }
+
+    /// Builds a sorted recursive folder tree purely in memory from `prompts` and a pre-scanned set of disk folders.
+    public func buildFolderTree(prompts: [PromptItem], diskFolders: Set<String>) -> [VaultFolderNode] {
+        var folderPaths = diskFolders
 
         // Track inclusive prompt counts across every ancestor segment
         var inclusiveCounts: [String: Int] = [:]
@@ -211,6 +221,7 @@ extension PromptVaultStore {
             try fm.moveItem(at: oldURL, to: newURL)
         }
 
+        PromptFileReadCache.shared.invalidate(vaultKey: resolvedStandardPath(for: vaultURL))
         return remap
     }
 
@@ -227,6 +238,7 @@ extension PromptVaultStore {
         }
         guard fm.fileExists(atPath: targetURL.path) else { return }
 
+        PromptFileReadCache.shared.invalidate(vaultKey: resolvedStandardPath(for: vaultURL))
         #if os(macOS)
         do {
             try fm.trashItem(at: targetURL, resultingItemURL: nil)

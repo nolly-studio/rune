@@ -549,6 +549,7 @@ struct SkillsLibraryView: View {
                                 onOpen: { model.openSkill(skill.id) },
                                 onSetMode: { model.setSkillMode($0, for: skill) }
                             )
+                            .equatable()
                             // A skill that changes group is a new row; the lazy stack otherwise
                             // carries its old tone and status along
                             .id("\(group.tone.label)/\(skill.id)")
@@ -589,13 +590,17 @@ struct SkillsLibraryView: View {
 
 // MARK: - Rows
 
-private struct SkillRow: View {
+private struct SkillRow: View, Equatable {
     let skill: Skill
     var hasUpdateAvailable: Bool = false
     let onOpen: () -> Void
     let onSetMode: (SkillMode) -> Void
 
     @State private var isHovered = false
+
+    nonisolated static func == (lhs: SkillRow, rhs: SkillRow) -> Bool {
+        lhs.skill == rhs.skill && lhs.hasUpdateAvailable == rhs.hasUpdateAvailable
+    }
 
     var body: some View {
         let showsSegment = isHovered && skill.isInClaude

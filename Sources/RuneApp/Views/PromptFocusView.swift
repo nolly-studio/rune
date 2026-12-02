@@ -27,6 +27,12 @@ struct PromptFocusView: View {
     @State private var editorController = MarkdownEditorController()
     @State private var copiedRecently = false
     @State private var saveTask: Task<Void, Never>?
+    @State private var editorAnalysisTask: Task<Void, Never>?
+    @State private var cachedVariables: [PromptVariable] = []
+    @State private var cachedHeadings: [MarkdownHeadingItem] = []
+    @State private var cachedWordCount: Int = 0
+    @State private var cachedEstimatedTokens: Int = 0
+    @State private var previewBodyDraft = ""
     @State private var jumpTarget: String?
     @State private var isFillingVariables = false
     @State private var requestedVariable: String?
@@ -36,25 +42,23 @@ struct PromptFocusView: View {
     @FocusState private var isNewTagFocused: Bool
     @FocusState private var isNewFolderFocused: Bool
 
-    private var detectedVariables: [PromptVariable] {
-        PromptTemplateEngine.extractVariables(from: bodyDraft)
-    }
-
-    private var headings: [MarkdownHeadingItem] {
-        MarkdownOutlineExtractor.headings(from: bodyDraft)
-    }
-
-    private var wordCount: Int {
-        bodyDraft.split { $0.isWhitespace || $0.isNewline }.count
-    }
-
-    private var estimatedTokens: Int {
-        max(0, Int((Double(bodyDraft.count) / 4.0).rounded()))
-    }
-
     private var displayTitle: String {
         let trimmed = titleDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? "Untitled Prompt" : trimmed
+    }
+
+    private static func fastWordCount(in text: String) -> Int {
+        var count = 0
+        var inWord = false
+        for scalar in text.unicodeScalars {
+            if scalar.properties.isWhitespace {
+                inWord = false
+            } else if !inWord {
+                count += 1
+                inWord = true
+            }
+        }
+        return count
     }
 
     var body: some View {
@@ -108,12 +112,19 @@ struct PromptFocusView: View {
             folderDraft = updated.folder
             tagsList = updated.tags
             bodyDraft = updated.body
+            syncDerivedEditorStateImmediately(for: updated.body)
+        }
+        .onChange(of: composerMode) { _, mode in
+            if mode == .split {
+                syncDerivedEditorStateImmediately(for: bodyDraft)
+            }
         }
         .onChange(of: model.pendingVariableFocus) { _, _ in
             consumePendingVariableFocus()
         }
         .onDisappear {
             saveTask?.cancel()
+            editorAnalysisTask?.cancel()
             if hasPendingAutoSave {
                 persistNow(silent: true)
             }
@@ -202,9 +213,9 @@ struct PromptFocusView: View {
                     Button("Reveal in Finder") {
                         model.revealInFinder(prompt.fileURL)
                     }
-                    if !headings.isEmpty {
+                    if !cachedHeadings.isEmpty {
                         Menu("Jump To") {
-                            ForEach(headings) { heading in
+                            ForEach(cachedHeadings) { heading in
                                 Button(String(repeating: "    ", count: max(0, heading.level - 1)) + heading.text) {
                                     jumpTarget = heading.scrollAnchorID
                                 }
@@ -250,9 +261,9 @@ struct PromptFocusView: View {
                     Button("Reveal in Finder") {
                         model.revealInFinder(prompt.fileURL)
                     }
-                    if !headings.isEmpty && !isEditing {
+                    if !isEditing && !cachedHeadings.isEmpty {
                         Menu("Jump To") {
-                            ForEach(headings) { heading in
+                            ForEach(cachedHeadings) { heading in
                                 Button(String(repeating: "    ", count: max(0, heading.level - 1)) + heading.text) {
                                     jumpTarget = heading.scrollAnchorID
                                 }
@@ -463,7 +474,7 @@ struct PromptFocusView: View {
             }
 
             MetadataRow(label: "Edited") {
-                Text("\(prompt.updatedAt.formatted(date: .abbreviated, time: .shortened)) · \(wordCount.formatted()) \(wordCount == 1 ? "word" : "words") · ~\(estimatedTokens.formatted()) tok")
+                Text("\(prompt.updatedAt.formatted(date: .abbreviated, time: .shortened)) · \(cachedWordCount.formatted()) \(cachedWordCount == 1 ? "word" : "words") · ~\(cachedEstimatedTokens.formatted()) tok")
                     .font(RuneType.rowMeta)
                     .monospacedDigit()
                     .foregroundStyle(RuneColors.ink2)
@@ -772,7 +783,7 @@ struct PromptFocusView: View {
     /// One quiet row until you need to fill something in. The fields open above it on demand,
     /// and the text always keeps enough room below to scroll clear of the bar.
     private var floatingBar: some View {
-        let variables = detectedVariables
+        let variables = cachedVariables
         let showsFields = isFillingVariables && !variables.isEmpty
         let bottomInset: CGFloat = 16
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -1056,7 +1067,7 @@ struct PromptFocusView: View {
             let canSplit = geo.size.width >= 900
             let effectiveMode: ComposerLayoutMode = canSplit ? composerMode : .write
             let placeholder = "Write your prompt in Markdown. Use {{variable}} or {{variable:default}} for anything you fill in before copying."
-            let note = "\(wordCount.formatted()) words · ~\(estimatedTokens.formatted()) tok"
+            let note = "\(cachedWordCount.formatted()) words · ~\(cachedEstimatedTokens.formatted()) tok"
 
             if effectiveMode == .split {
                 HStack(spacing: 0) {
@@ -1074,7 +1085,10 @@ struct PromptFocusView: View {
                             controller: editorController
                         )
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .onChange(of: bodyDraft) { _, _ in scheduleAutoSave() }
+                        .onChange(of: bodyDraft) { _, updated in
+                            scheduleAutoSave()
+                            scheduleDerivedEditorStateUpdate(for: updated)
+                        }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -1091,7 +1105,7 @@ struct PromptFocusView: View {
                                 .foregroundStyle(RuneColors.ink)
                                 .padding(.top, 10)
                             MarkdownReaderView(
-                                markdown: bodyDraft,
+                                markdown: previewBodyDraft,
                                 bodySize: 15.5,
                                 variableValues: model.variableInputs[prompt.id] ?? [:],
                                 isSelectable: false,
@@ -1122,7 +1136,10 @@ struct PromptFocusView: View {
                         controller: editorController
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .onChange(of: bodyDraft) { _, _ in scheduleAutoSave() }
+                    .onChange(of: bodyDraft) { _, updated in
+                        scheduleAutoSave()
+                        scheduleDerivedEditorStateUpdate(for: updated)
+                    }
                 }
             }
         }
@@ -1178,6 +1195,7 @@ struct PromptFocusView: View {
     // MARK: - Persistence & Actions
 
     private func loadDraft(from item: PromptItem) {
+        editorAnalysisTask?.cancel()
         titleDraft = item.title
         folderDraft = item.folder
         tagsList = item.tags
@@ -1187,10 +1205,34 @@ struct PromptFocusView: View {
         showVariableBuilder = false
         newTagDraft = ""
         bodyDraft = item.body
+        syncDerivedEditorStateImmediately(for: item.body)
         hasPendingAutoSave = false
         composerMode = .write
         closeVariables()
         isEditing = !item.isReadOnly && item.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func syncDerivedEditorStateImmediately(for text: String) {
+        editorAnalysisTask?.cancel()
+        editorAnalysisTask = nil
+        cachedVariables = PromptTemplateEngine.extractVariables(from: text)
+        cachedHeadings = MarkdownOutlineExtractor.headings(from: text)
+        cachedWordCount = Self.fastWordCount(in: text)
+        cachedEstimatedTokens = max(0, Int((Double(text.count) / 4.0).rounded()))
+        previewBodyDraft = text
+    }
+
+    private func scheduleDerivedEditorStateUpdate(for text: String) {
+        editorAnalysisTask?.cancel()
+        editorAnalysisTask = Task {
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+            cachedVariables = PromptTemplateEngine.extractVariables(from: text)
+            cachedHeadings = MarkdownOutlineExtractor.headings(from: text)
+            cachedWordCount = Self.fastWordCount(in: text)
+            cachedEstimatedTokens = max(0, Int((Double(text.count) / 4.0).rounded()))
+            previewBodyDraft = text
+        }
     }
 
     private func openVariableBuilder() {
@@ -1224,6 +1266,7 @@ struct PromptFocusView: View {
     }
 
     private func finishEditing() {
+        syncDerivedEditorStateImmediately(for: bodyDraft)
         persistNow(silent: true)
         isEditing = false
     }

@@ -9,13 +9,32 @@ extension AppModel {
     }
 
     var allMountedPrompts: [PromptItem] {
-        mountedVaults
+        let mvRev = mountedVaultsRevision
+        let mpRev = mountedPromptsRevision
+        if let cached = derivedCache.allMountedPrompts,
+           cached.mountedVaultsRev == mvRev,
+           cached.mountedPromptsRev == mpRev {
+            return cached.value
+        }
+        let combined = mountedVaults
             .filter(\.isEnabled)
             .flatMap { mountedPromptsByVaultID[$0.id] ?? [] }
             .sorted {
                 if $0.isFavorite != $1.isFavorite { return $0.isFavorite && !$1.isFavorite }
                 return $0.updatedAt > $1.updatedAt
             }
+        derivedCache.allMountedPrompts = (mvRev, mpRev, combined)
+        return combined
+    }
+
+    var mountedVaultByID: [String: MountedVault] {
+        let rev = mountedVaultsRevision
+        if let cached = derivedCache.mountedVaultByID, cached.rev == rev {
+            return cached.value
+        }
+        let dict = Dictionary(mountedVaults.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        derivedCache.mountedVaultByID = (rev, dict)
+        return dict
     }
 
     func prompts(forMountedVaultID vaultID: String) -> [PromptItem] {
@@ -27,7 +46,7 @@ extension AppModel {
     }
 
     func mountedVault(forID vaultID: String) -> MountedVault? {
-        mountedVaults.first(where: { $0.id == vaultID })
+        mountedVaultByID[vaultID]
     }
 
     func mountedVault(for prompt: PromptItem) -> MountedVault? {
@@ -73,7 +92,11 @@ extension AppModel {
                 nextPromptsByID[vault.id] = loader.loadPrompts(from: vault)
                 if vault.includeTeamSkills {
                     nextTeamSkills.append(
-                        contentsOf: loader.loadTeamSkills(from: vault, installedSkillStore: skillStore)
+                        contentsOf: loader.loadTeamSkills(
+                            from: vault,
+                            installedSkillStore: skillStore,
+                            installedSkills: skills
+                        )
                     )
                 }
             } else {
@@ -236,8 +259,8 @@ extension AppModel {
                 vaultName: vaultName,
                 into: vaultStore
             )
-            prompts = try vaultStore.loadPrompts()
-            refreshFolderTree()
+            upsertPromptInMemory(copied)
+            refreshFolderTreeInMemory()
             searchQuery = ""
             section = copied.folder.isEmpty ? .prompts : .folder(copied.folder)
             focus = .prompt(copied.id)
@@ -300,7 +323,20 @@ extension AppModel {
                 vaultID: vault.id,
                 isReadOnly: false
             )
-            loadMountedVaults()
+            var nextVaultPrompts = mountedPromptsByVaultID[vault.id] ?? []
+            if namespaced.id != prompt.id {
+                nextVaultPrompts.removeAll { $0.id == prompt.id }
+            }
+            if let idx = nextVaultPrompts.firstIndex(where: { $0.id == namespaced.id }) {
+                nextVaultPrompts[idx] = namespaced
+            } else {
+                nextVaultPrompts.append(namespaced)
+            }
+            nextVaultPrompts.sort {
+                if $0.isFavorite != $1.isFavorite { return $0.isFavorite && !$1.isFavorite }
+                return $0.updatedAt > $1.updatedAt
+            }
+            mountedPromptsByVaultID[vault.id] = nextVaultPrompts
             if focus == .prompt(prompt.id) && namespaced.id != prompt.id {
                 focus = .prompt(namespaced.id)
             }

@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 public enum DynamicVariableToken: String, CaseIterable, Codable, Hashable, Sendable {
     case clipboard
@@ -139,20 +140,136 @@ public struct VariableStatePayload: Codable, Equatable, Sendable {
     }
 }
 
+/// Pre-lowercased fields for zero-allocation repeated search passes over a prompt library.
+struct PromptSearchFields: Sendable {
+    let titleLower: String
+    let folderLower: String
+    let tagsJoinedLower: String
+    let normalizedTags: [String]
+    let cleanedTagsLower: [String]
+    let bodyLower: String
+}
+
+/// Thread-safe, lazily-populated derived metadata box attached to `PromptItem`.
+/// Replaced on any content mutation so `PromptItem` keeps strict value semantics.
+final class PromptDerivedCache: @unchecked Sendable {
+    private let lock = OSAllocatedUnfairLock()
+    private var cachedVariables: [PromptVariable]?
+    private var cachedSources: [PromptSource]?
+    private var cachedByline: String??
+    private var cachedAvatarURLs: [URL]?
+    private var cachedSearchFields: PromptSearchFields?
+
+    func variables(for body: String) -> [PromptVariable] {
+        if let existing = lock.withLock({ cachedVariables }) {
+            return existing
+        }
+        let computed = PromptTemplateEngine.extractVariables(from: body)
+        lock.withLock {
+            cachedVariables = computed
+        }
+        return computed
+    }
+
+    func sources(for rawSource: String) -> [PromptSource] {
+        if let existing = lock.withLock({ cachedSources }) {
+            return existing
+        }
+        let computed = PromptAttribution.parse(rawSource)
+        lock.withLock {
+            cachedSources = computed
+        }
+        return computed
+    }
+
+    func byline(for rawSource: String) -> String? {
+        if let existing = lock.withLock({ cachedByline }) {
+            return existing
+        }
+        let computed = PromptAttribution.byline(for: sources(for: rawSource))
+        lock.withLock {
+            cachedByline = .some(computed)
+        }
+        return computed
+    }
+
+    func avatarURLs(for rawSource: String) -> [URL] {
+        if let existing = lock.withLock({ cachedAvatarURLs }) {
+            return existing
+        }
+        let computed = PromptAttribution.avatarURLs(for: sources(for: rawSource))
+        lock.withLock {
+            cachedAvatarURLs = computed
+        }
+        return computed
+    }
+
+    func searchFields(title: String, folder: String, tags: [String], body: String) -> PromptSearchFields {
+        if let existing = lock.withLock({ cachedSearchFields }) {
+            return existing
+        }
+        let hashSet = CharacterSet(charactersIn: "#")
+        let normalized = tags.map(PromptSearchQuery.normalize).filter { !$0.isEmpty }
+        let cleaned = tags.map {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: hashSet)
+                .lowercased()
+        }
+        let computed = PromptSearchFields(
+            titleLower: title.lowercased(),
+            folderLower: folder.lowercased(),
+            tagsJoinedLower: tags.joined(separator: " ").lowercased(),
+            normalizedTags: normalized,
+            cleanedTagsLower: cleaned,
+            bodyLower: body.lowercased()
+        )
+        lock.withLock {
+            cachedSearchFields = computed
+        }
+        return computed
+    }
+}
+
 public struct PromptItem: Identifiable, Equatable, Sendable {
     public static let primaryVaultID = "primary"
 
     public let id: String          // Primary: "Engineering/arch.md"; Secondary: "vault:<vaultID>::Engineering/arch.md"
     public var vaultID: String
     public var isReadOnly: Bool
-    public var title: String
-    public var folder: String      // "" for vault root, or folder path like "Engineering"
-    public var tags: [String]
+    public var title: String {
+        didSet { if title != oldValue { _derived = PromptDerivedCache() } }
+    }
+    public var folder: String {    // "" for vault root, or folder path like "Engineering"
+        didSet { if folder != oldValue { _derived = PromptDerivedCache() } }
+    }
+    public var tags: [String] {
+        didSet { if tags != oldValue { _derived = PromptDerivedCache() } }
+    }
     public var isFavorite: Bool
-    public var body: String
+    public var body: String {
+        didSet { if body != oldValue { _derived = PromptDerivedCache() } }
+    }
     public var fileURL: URL
     public var updatedAt: Date
-    public var extraFrontmatter: [String: String]
+    public var extraFrontmatter: [String: String] {
+        didSet { if extraFrontmatter != oldValue { _derived = PromptDerivedCache() } }
+    }
+
+    var _derived: PromptDerivedCache
+
+    public static func == (lhs: PromptItem, rhs: PromptItem) -> Bool {
+        lhs.id == rhs.id &&
+        lhs.vaultID == rhs.vaultID &&
+        lhs.isReadOnly == rhs.isReadOnly &&
+        lhs.title == rhs.title &&
+        lhs.folder == rhs.folder &&
+        lhs.tags == rhs.tags &&
+        lhs.isFavorite == rhs.isFavorite &&
+        lhs.body == rhs.body &&
+        lhs.fileURL == rhs.fileURL &&
+        lhs.updatedAt == rhs.updatedAt &&
+        lhs.extraFrontmatter == rhs.extraFrontmatter
+    }
 
     public init(
         id: String,
@@ -178,6 +295,7 @@ public struct PromptItem: Identifiable, Equatable, Sendable {
         self.fileURL = fileURL
         self.updatedAt = updatedAt
         self.extraFrontmatter = extraFrontmatter
+        self._derived = PromptDerivedCache()
     }
 
     public static func namespacedID(vaultID: String, relativePath: String) -> String {
@@ -188,11 +306,15 @@ public struct PromptItem: Identifiable, Equatable, Sendable {
     }
 
     public var variables: [PromptVariable] {
-        PromptTemplateEngine.extractVariables(from: body)
+        _derived.variables(for: body)
     }
 
     public var hasVariables: Bool {
         !variables.isEmpty
+    }
+
+    var searchFields: PromptSearchFields {
+        _derived.searchFields(title: title, folder: folder, tags: tags, body: body)
     }
 
     /// Vault-relative Markdown path even when `id` is namespaced for a secondary mounted vault.
@@ -300,24 +422,181 @@ public enum PromptTemplateEngine {
         )
     }
 
-    /// Extracts unique template variables in order of first appearance.
+    /// Extracts unique template variables in order of first appearance using a zero-bridging UTF-8 scanner.
     public static func extractVariables(from text: String) -> [PromptVariable] {
-        guard let regex = placeholderRegex else {
-            return []
-        }
-        let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
-        let matches = regex.matches(in: text, range: nsRange)
+        let scanned = scanPlaceholders(in: text)
+        guard !scanned.isEmpty else { return [] }
 
         var seen = Set<String>()
         var result: [PromptVariable] = []
+        result.reserveCapacity(scanned.count)
 
-        for match in matches {
-            guard let variable = parseMatch(in: text, match: match) else { continue }
-            guard !seen.contains(variable.name) else { continue }
-            seen.insert(variable.name)
-            result.append(variable)
+        for match in scanned {
+            guard seen.insert(match.variable.name).inserted else { continue }
+            result.append(match.variable)
         }
         return result
+    }
+
+    private struct ScannedPlaceholder {
+        let range: Range<String.Index>
+        let variable: PromptVariable
+    }
+
+    @inline(__always)
+    private static func isNameByte(_ byte: UInt8) -> Bool {
+        (byte >= 65 && byte <= 90) ||   // A-Z
+        (byte >= 97 && byte <= 122) ||  // a-z
+        (byte >= 48 && byte <= 57) ||   // 0-9
+        byte == 95 ||                   // _
+        byte == 45                      // -
+    }
+
+    /// Scans `{{name}}`, `{{name:default}}`, `{{name...}}`, `{{name...:default}}`,
+    /// `{{tone:Pro|Casual|Direct}}`, and dynamic tokens with exact parity to `placeholderPattern`.
+    private static func scanPlaceholders(in text: String) -> [ScannedPlaceholder] {
+        let utf8 = text.utf8
+        guard utf8.count >= 5 else { return [] } // minimum "{{a}}"
+
+        var matches: [ScannedPlaceholder] = []
+        var i = utf8.startIndex
+        let end = utf8.endIndex
+
+        while i < end {
+            // Fast skip to next '{' (0x7B)
+            if utf8[i] != 123 {
+                i = utf8.index(after: i)
+                continue
+            }
+            let open2 = utf8.index(after: i)
+            guard open2 < end else { break }
+            if utf8[open2] != 123 {
+                i = open2
+                continue
+            }
+
+            let nameStart = utf8.index(after: open2)
+            var cursor = nameStart
+            while cursor < end && isNameByte(utf8[cursor]) {
+                cursor = utf8.index(after: cursor)
+            }
+            if cursor == nameStart {
+                // Failed right after `{{` (e.g. `{{{foo}}}`): step by 1 so `{{foo}}` still matches.
+                i = open2
+                continue
+            }
+            let nameEnd = cursor
+
+            // Optional `...`
+            var hasEllipsis = false
+            if cursor < end && utf8[cursor] == 46 { // '.'
+                let d2 = utf8.index(after: cursor)
+                if d2 < end && utf8[d2] == 46 {
+                    let d3 = utf8.index(after: d2)
+                    if d3 < end && utf8[d3] == 46 {
+                        hasEllipsis = true
+                        cursor = utf8.index(after: d3)
+                    }
+                }
+            }
+
+            // Optional `:([^}]+)`
+            var defaultRange: Range<String.Index>?
+            if cursor < end && utf8[cursor] == 58 { // ':'
+                let defStart = utf8.index(after: cursor)
+                var defCursor = defStart
+                while defCursor < end && utf8[defCursor] != 125 { // '}'
+                    defCursor = utf8.index(after: defCursor)
+                }
+                if defCursor == defStart {
+                    i = open2
+                    continue
+                }
+                defaultRange = defStart..<defCursor
+                cursor = defCursor
+            }
+
+            // Closing `}}`
+            guard cursor < end, utf8[cursor] == 125 else {
+                i = open2
+                continue
+            }
+            let close2 = utf8.index(after: cursor)
+            guard close2 < end, utf8[close2] == 125 else {
+                i = open2
+                continue
+            }
+
+            let matchEnd = utf8.index(after: close2)
+            let fullRange = i..<matchEnd
+            let rawPlaceholder = String(text[fullRange])
+            let name = String(text[nameStart..<nameEnd])
+            let rawDefault = defaultRange.map {
+                String(text[$0]).trimmingCharacters(in: .whitespacesAndNewlines)
+            } ?? ""
+
+            let variable = buildVariable(
+                name: name,
+                hasEllipsis: hasEllipsis,
+                rawDefault: rawDefault,
+                rawPlaceholder: rawPlaceholder
+            )
+            matches.append(ScannedPlaceholder(range: fullRange, variable: variable))
+            i = matchEnd
+        }
+
+        return matches
+    }
+
+    private static func buildVariable(
+        name: String,
+        hasEllipsis: Bool,
+        rawDefault: String,
+        rawPlaceholder: String
+    ) -> PromptVariable {
+        // 1. Dynamic auto-filled tokens (`clipboard`, `today`, `now`, `selection`)
+        if let token = DynamicVariableToken(rawValue: name.lowercased()) {
+            return PromptVariable(
+                name: name,
+                defaultValue: rawDefault,
+                kind: .dynamic(token),
+                rawPlaceholder: rawPlaceholder
+            )
+        }
+
+        // 2. Multi-line variables (`{{notes...}}` or `{{notes...:default}}`)
+        if hasEllipsis {
+            return PromptVariable(
+                name: name,
+                defaultValue: rawDefault,
+                kind: .multiline,
+                rawPlaceholder: rawPlaceholder
+            )
+        }
+
+        // 3. Choice variables (`{{tone:Professional|Casual|Direct}}` with 2+ non-empty options)
+        if !rawDefault.isEmpty && rawDefault.contains("|") {
+            let options = rawDefault
+                .split(separator: "|", omittingEmptySubsequences: false)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            if options.count >= 2 {
+                return PromptVariable(
+                    name: name,
+                    defaultValue: options[0],
+                    kind: .choice(options: options),
+                    rawPlaceholder: rawPlaceholder
+                )
+            }
+        }
+
+        // 4. Legacy single-line text variable
+        return PromptVariable(
+            name: name,
+            defaultValue: rawDefault,
+            kind: .text,
+            rawPlaceholder: rawPlaceholder
+        )
     }
 
     /// Resolves a dynamic token against `context`.
@@ -334,12 +613,7 @@ public enum PromptTemplateEngine {
         case .today:
             let hint = formatHint.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             if hint == "iso" {
-                let formatter = DateFormatter()
-                formatter.calendar = Calendar(identifier: .gregorian)
-                formatter.locale = Locale(identifier: "en_US_POSIX")
-                formatter.timeZone = TimeZone.current
-                formatter.dateFormat = "yyyy-MM-dd"
-                return formatter.string(from: context.now)
+                return RuneDateCoding.formatLocalISODate(context.now)
             }
             return context.now.formatted(
                 Date.FormatStyle(date: .abbreviated, time: .omitted).locale(context.locale)
@@ -426,33 +700,25 @@ public enum PromptTemplateEngine {
         values: [String: String],
         context: PromptRenderContext = PromptRenderContext()
     ) -> String {
-        guard let regex = placeholderRegex else {
-            return text
-        }
-        let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
-        let matches = regex.matches(in: text, range: nsRange)
+        let matches = scanPlaceholders(in: text)
         guard !matches.isEmpty else { return text }
 
         // First-occurrence definitions allow later bare references like `{{tone}}` to inherit
         // a default declared earlier as `{{tone:Professional|Casual|Direct}}`.
         var definitions: [String: PromptVariable] = [:]
         for match in matches {
-            guard let parsed = parseMatch(in: text, match: match) else { continue }
-            if definitions[parsed.name] == nil {
-                definitions[parsed.name] = parsed
+            if definitions[match.variable.name] == nil {
+                definitions[match.variable.name] = match.variable
             }
         }
 
         var output = ""
+        output.reserveCapacity(text.utf8.count)
         var cursor = text.startIndex
 
         for match in matches {
-            guard let fullRange = Range(match.range, in: text),
-                  let parsed = parseMatch(in: text, match: match) else {
-                continue
-            }
-
-            output.append(contentsOf: text[cursor..<fullRange.lowerBound])
+            output.append(contentsOf: text[cursor..<match.range.lowerBound])
+            let parsed = match.variable
 
             let effectiveVariable: PromptVariable
             if !parsed.isDynamic && parsed.defaultValue.isEmpty,
@@ -470,7 +736,7 @@ public enum PromptTemplateEngine {
 
             let resolved = resolve(effectiveVariable, values: values, context: context)
             output.append(resolved.text)
-            cursor = fullRange.upperBound
+            cursor = match.range.upperBound
         }
 
         output.append(contentsOf: text[cursor..<text.endIndex])

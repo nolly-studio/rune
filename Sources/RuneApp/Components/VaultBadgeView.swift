@@ -12,12 +12,10 @@ struct VaultSyncDotView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isPulsing = false
 
-    private var errorTint: Color {
-        RuneColors.adaptive(
-            light: NSColor(srgbRed: 0.76, green: 0.25, blue: 0.22, alpha: 1),
-            dark: NSColor(srgbRed: 0.91, green: 0.46, blue: 0.43, alpha: 1)
-        )
-    }
+    private static let errorTint = RuneColors.adaptive(
+        light: NSColor(srgbRed: 0.76, green: 0.25, blue: 0.22, alpha: 1),
+        dark: NSColor(srgbRed: 0.91, green: 0.46, blue: 0.43, alpha: 1)
+    )
 
     var body: some View {
         Group {
@@ -43,7 +41,7 @@ struct VaultSyncDotView: View {
                     .fill(RuneColors.statusLimited)
             case .missingOnDisk, .error:
                 Circle()
-                    .fill(errorTint)
+                    .fill(Self.errorTint)
             case .localOnly, .idle:
                 Circle()
                     .strokeBorder(RuneColors.ink4, lineWidth: 1.25)

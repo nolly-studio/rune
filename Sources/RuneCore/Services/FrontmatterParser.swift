@@ -14,37 +14,53 @@ public struct ParsedDocument: Equatable, Sendable {
 
 public enum FrontmatterParser {
     public static func parse(_ raw: String) -> ParsedDocument {
-        var normalized = raw.replacingOccurrences(of: "\r\n", with: "\n")
+        var normalized = raw.utf8.contains(13) ? raw.replacingOccurrences(of: "\r\n", with: "\n") : raw
         if normalized.hasPrefix("\u{FEFF}") {
             normalized.removeFirst()
         }
-        let allLines = normalized.split(separator: "\n", omittingEmptySubsequences: false)
-        guard let firstLine = allLines.first,
-              firstLine.trimmingCharacters(in: .whitespaces) == "---" else {
+
+        // Fast check: frontmatter only exists when the first line (trimmed of spaces/tabs) is "---".
+        let firstNewline = normalized.firstIndex(of: "\n")
+        let firstLine = firstNewline.map { normalized[..<$0] } ?? normalized[...]
+        guard firstLine.trimmingCharacters(in: .whitespaces) == "---" else {
+            return ParsedDocument(fields: [:], lists: [:], body: normalized)
+        }
+        guard let afterFirstNewline = firstNewline.map({ normalized.index(after: $0) }) else {
             return ParsedDocument(fields: [:], lists: [:], body: normalized)
         }
 
-        let lines = Array(allLines.dropFirst())
+        var fmLines: [String] = []
+        var cursor = afterFirstNewline
+        var bodyStart: String.Index?
 
-        var closeLineIndex: Int?
-        for (idx, line) in lines.enumerated() {
-            let trimmedLine = line.trimmingCharacters(in: .whitespaces)
+        while cursor <= normalized.endIndex {
+            let lineEnd = normalized[cursor...].firstIndex(of: "\n") ?? normalized.endIndex
+            let lineSlice = normalized[cursor..<lineEnd]
+            let trimmedLine = lineSlice.trimmingCharacters(in: .whitespaces)
             if trimmedLine == "---" || trimmedLine == "..." {
-                closeLineIndex = idx
+                if lineEnd < normalized.endIndex {
+                    bodyStart = normalized.index(after: lineEnd)
+                } else {
+                    bodyStart = normalized.endIndex
+                }
                 break
             }
+            fmLines.append(String(lineSlice))
+            if lineEnd == normalized.endIndex {
+                break
+            }
+            cursor = normalized.index(after: lineEnd)
         }
 
-        guard let endIdx = closeLineIndex else {
+        guard let bodyStart else {
             return ParsedDocument(fields: [:], lists: [:], body: normalized)
         }
 
-        let fmLines = Array(lines[..<endIdx]).map(String.init)
-        let bodyLines = endIdx + 1 < lines.count ? Array(lines[(endIdx + 1)...]).map(String.init) : []
-        var body = bodyLines.joined(separator: "\n")
-        if body.hasPrefix("\n") {
-            body.removeFirst()
+        var bodySlice = normalized[bodyStart...]
+        if bodySlice.hasPrefix("\n") {
+            bodySlice = bodySlice.dropFirst()
         }
+        let body = String(bodySlice)
 
         var fields: [String: String] = [:]
         var lists: [String: [String]] = [:]

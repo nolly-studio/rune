@@ -192,9 +192,30 @@ final class AppModel {
     private(set) var vaultStore: PromptVaultStore
 
     // Core data
-    var skills: [Skill] = []
-    var prompts: [PromptItem] = []
-    var profiles: [SkillProfile] = []
+    var skills: [Skill] = [] { didSet { skillsRevision &+= 1 } }
+    var prompts: [PromptItem] = [] { didSet { promptsRevision &+= 1 } }
+    var profiles: [SkillProfile] = [] { didSet { profilesRevision &+= 1 } }
+
+    // Fine-grained revision counters powering memoized derived collections without breaking @Observable tracking
+    private(set) var skillsRevision: Int = 0
+    private(set) var promptsRevision: Int = 0
+    private(set) var profilesRevision: Int = 0
+    private(set) var mcpRevision: Int = 0
+    private(set) var mountedVaultsRevision: Int = 0
+    private(set) var mountedPromptsRevision: Int = 0
+    private(set) var vaultSyncRevision: Int = 0
+    private(set) var usageRevision: Int = 0
+    private(set) var folderTreeRevision: Int = 0
+    private(set) var destinationsRevision: Int = 0
+    private(set) var harnessesRevision: Int = 0
+    private(set) var dayRolloverRevision: Int = 0
+    @ObservationIgnored let derivedCache = AppModelDerivedCache()
+    @ObservationIgnored private var dayRolloverObserver: NSObjectProtocol?
+    @ObservationIgnored var lastHarnessRefreshAt: Date = .distantPast
+    @ObservationIgnored var hasLoadedUsageAndFolders: Bool = false
+    @ObservationIgnored var cachedDiskFolders: Set<String> = []
+    @ObservationIgnored var externalReloadTask: Task<Void, Never>?
+    @ObservationIgnored var skillAuditTask: Task<Void, Never>?
 
     // Navigation & Search
     var section: WorkspaceSection {
@@ -219,7 +240,7 @@ final class AppModel {
     var searchQuery: String = ""
     var skillFilter: SkillFilter = .all
     /// Breaks the tie when two saved profiles describe the same set of skills.
-    private var lastAppliedProfileID: String?
+    var lastAppliedProfileID: String?
 
     /// Set by a quick copy that still needs input: the focus page puts the cursor in this variable.
     var pendingVariableFocus: String?
@@ -273,8 +294,8 @@ final class AppModel {
         }
     }
 
-    var destinationPayload: DestinationStorePayload = DestinationStorePayload()
-    var installedHarnessesByBundleID: [String: InstalledAppInfo] = [:]
+    var destinationPayload: DestinationStorePayload = DestinationStorePayload() { didSet { destinationsRevision &+= 1 } }
+    var installedHarnessesByBundleID: [String: InstalledAppInfo] = [:] { didSet { harnessesRevision &+= 1 } }
     var selectedSettingsTab: SettingsTab = .general
 
     var captureHotkey: CaptureHotkeyOption {
@@ -310,15 +331,15 @@ final class AppModel {
     var exportTarget: ExportTarget? = nil
 
     // v1.1 MCP Servers, Skill Audit, Mounted Vaults & Setup Bundles
-    var mcpServers: [MCPServerRecord] = []
+    var mcpServers: [MCPServerRecord] = [] { didSet { mcpRevision &+= 1 } }
     var selectedMCPHarnessFilter: MCPHarness? = nil
     var showAddMCPSheet: Bool = false
     var skillAuditReport: SkillAuditReport? = nil
     var showSkillAuditSheet: Bool = false
-    var mountedVaults: [MountedVault] = []
-    var mountedPromptsByVaultID: [String: [PromptItem]] = [:]
+    var mountedVaults: [MountedVault] = [] { didSet { mountedVaultsRevision &+= 1 } }
+    var mountedPromptsByVaultID: [String: [PromptItem]] = [:] { didSet { mountedPromptsRevision &+= 1 } }
     var mountedTeamSkills: [TeamSkillCandidate] = []
-    var vaultSyncStateByID: [String: VaultSyncState] = [:]
+    var vaultSyncStateByID: [String: VaultSyncState] = [:] { didSet { vaultSyncRevision &+= 1 } }
     var showMountedVaultSheet: Bool = false
     var editingMountedVault: MountedVault? = nil
     var pendingSetupBundleProfile: SkillProfile? = nil
@@ -330,8 +351,8 @@ final class AppModel {
         }
     }
 
-    var usageRecords: [String: PromptUsageRecord] = [:]
-    var vaultFolderTree: [VaultFolderNode] = []
+    var usageRecords: [String: PromptUsageRecord] = [:] { didSet { usageRevision &+= 1 } }
+    var vaultFolderTree: [VaultFolderNode] = [] { didSet { folderTreeRevision &+= 1 } }
     var selectedPromptIDs: Set<String> = []
     var isSelectingPrompts: Bool = false
     var collapsedFolders: Set<String> = []
@@ -465,12 +486,27 @@ final class AppModel {
         // Never eagerly create a default vault folder before first-run onboarding finishes
         reloadAll(seedIfEmpty: false, createVaultIfMissing: onboarded)
         scheduleAutoSyncForMountedVaults()
+        dayRolloverObserver = NotificationCenter.default.addObserver(
+            forName: .NSCalendarDayChanged,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.dayRolloverRevision &+= 1
+            }
+        }
     }
 
     // MARK: - Derived Collections
 
     var skillStats: SkillStats {
-        SkillStats.compute(from: skills)
+        let rev = skillsRevision
+        if let cached = derivedCache.skillStats, cached.rev == rev {
+            return cached.value
+        }
+        let stats = SkillStats.compute(from: skills)
+        derivedCache.skillStats = (rev, stats)
+        return stats
     }
 
     var combinedStartupTokens: Int {
@@ -483,30 +519,36 @@ final class AppModel {
 
     /// Combined primary + enabled mounted vault prompts for global search & Quick Picker.
     var allPrompts: [PromptItem] {
-        prompts + allMountedPrompts
+        let pRev = promptsRevision
+        let mvRev = mountedVaultsRevision
+        let mpRev = mountedPromptsRevision
+        if let cached = derivedCache.allPrompts,
+           cached.promptsRev == pRev,
+           cached.mountedVaultsRev == mvRev,
+           cached.mountedPromptsRev == mpRev {
+            return cached.value
+        }
+        let combined = prompts + allMountedPrompts
+        derivedCache.allPrompts = (pRev, mvRev, mpRev, combined)
+        return combined
     }
 
     var filteredSkills: [Skill] {
-        SearchEngine.filterSkills(skills, query: searchQuery, filter: skillFilter)
+        let key = AppModelDerivedCache.FilteredSkillsKey(
+            skillsRev: skillsRevision,
+            query: searchQuery,
+            filter: skillFilter
+        )
+        if let cached = derivedCache.filteredSkills, cached.key == key {
+            return cached.value
+        }
+        let result = SearchEngine.filterSkills(skills, query: searchQuery, filter: skillFilter)
+        derivedCache.filteredSkills = (key, result)
+        return result
     }
 
     var filteredPrompts: [PromptItem] {
-        switch section {
-        case .pinned:
-            return SearchEngine.filterPrompts(prompts, query: searchQuery, favoritesOnly: true)
-        case .folder(let folder):
-            return SearchEngine.filterPrompts(prompts, query: searchQuery, folder: folder)
-        case .tag(let tag):
-            let lowered = tag.lowercased()
-            let tagged = prompts.filter { prompt in
-                prompt.tags.contains { $0.lowercased() == lowered }
-            }
-            return SearchEngine.filterPrompts(tagged, query: searchQuery)
-        case .mountedVault(let vaultID):
-            return SearchEngine.filterPrompts(mountedPromptsByVaultID[vaultID] ?? [], query: searchQuery)
-        case .prompts, .skills, .mcps:
-            return SearchEngine.filterPrompts(prompts, query: searchQuery)
-        }
+        sortedFilteredPrompts
     }
 
     var vaultFolders: [String] {
@@ -517,17 +559,27 @@ final class AppModel {
         return topLevel.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 
+    var promptByID: [String: PromptItem] {
+        let pRev = promptsRevision
+        let mpRev = mountedPromptsRevision
+        if let cached = derivedCache.promptByID,
+           cached.promptsRev == pRev,
+           cached.mountedPromptsRev == mpRev {
+            return cached.value
+        }
+        var map: [String: PromptItem] = [:]
+        map.reserveCapacity(prompts.count)
+        for p in prompts { map[p.id] = p }
+        for vaultPrompts in mountedPromptsByVaultID.values {
+            for p in vaultPrompts { map[p.id] = p }
+        }
+        derivedCache.promptByID = (pRev, mpRev, map)
+        return map
+    }
+
     var focusedPrompt: PromptItem? {
         guard case .prompt(let id) = focus else { return nil }
-        if let primary = prompts.first(where: { $0.id == id }) {
-            return primary
-        }
-        for vaultPrompts in mountedPromptsByVaultID.values {
-            if let mounted = vaultPrompts.first(where: { $0.id == id }) {
-                return mounted
-            }
-        }
-        return nil
+        return promptByID[id]
     }
 
     var focusedSkill: Skill? {
@@ -541,7 +593,13 @@ final class AppModel {
     }
 
     var pinnedPrompts: [PromptItem] {
-        prompts.filter(\.isFavorite)
+        let rev = promptsRevision
+        if let cached = derivedCache.pinnedPrompts, cached.rev == rev {
+            return cached.value
+        }
+        let pinned = prompts.filter(\.isFavorite)
+        derivedCache.pinnedPrompts = (rev, pinned)
+        return pinned
     }
 
     /// Name of the place a focus page returns to.
@@ -554,7 +612,7 @@ final class AppModel {
         case .folder(let name): return name
         case .tag(let name): return "#\(name)"
         case .mountedVault(let vaultID):
-            return mountedVaults.first(where: { $0.id == vaultID })?.name ?? "Mounted Vault"
+            return mountedVaultByID[vaultID]?.name ?? "Mounted Vault"
         }
     }
 
@@ -576,8 +634,19 @@ final class AppModel {
 
     /// The profile the current skill modes (and MCP states, when saved) amount to, so it stays right after a relaunch or an outside edit.
     var activeProfile: SkillProfile? {
+        let key = AppModelDerivedCache.ActiveProfileKey(
+            profilesRev: profilesRevision,
+            skillsRev: skillsRevision,
+            mcpRev: mcpRevision,
+            lastAppliedProfileID: lastAppliedProfileID
+        )
+        if let cached = derivedCache.activeProfile, cached.key == key {
+            return cached.value
+        }
         let matching = profiles.filter { $0.matches(skills: skills, mcpServers: mcpServers) }
-        return matching.first { $0.id == lastAppliedProfileID } ?? matching.first
+        let resolved = matching.first { $0.id == lastAppliedProfileID } ?? matching.first
+        derivedCache.activeProfile = (key, resolved)
+        return resolved
     }
 
     var activeProfileID: String? {
@@ -634,13 +703,14 @@ final class AppModel {
             vaultSyncStateByID = [:]
         }
 
-        refreshSkillAudit()
+        refreshSkillAuditAsync()
 
         errorBannerMessage = errors.isEmpty ? nil : errors.joined(separator: " ")
 
         loadUsageAndFolders()
         loadVariableState()
-        loadDestinationsAndRefreshHarnesses()
+        destinationPayload = DestinationStore(vaultStore: vaultStore).load()
+        refreshInstalledHarnessesIfStale(maxAge: 0)
         refreshLoginItemStatus()
 
         // A focus target or folder that no longer exists on disk falls back to the library
@@ -720,6 +790,8 @@ final class AppModel {
         UserDefaults.standard.set(url.path, forKey: Self.vaultPathKey)
         UserDefaults.standard.set(true, forKey: Self.hasCompletedOnboardingKey)
         vaultStore = PromptVaultStore(vaultURL: url)
+        hasLoadedUsageAndFolders = false
+        cachedDiskFolders = []
         variableInputs = [:]
         activePresetIDByPromptID = [:]
         selectedPromptIDs = []
@@ -772,7 +844,7 @@ final class AppModel {
             if let idx = skills.firstIndex(where: { $0.id == skill.id }) {
                 skills[idx].mode = mode
             }
-            refreshSkillAudit()
+            refreshSkillAuditAsync()
             showToast("\(skill.name) → \(mode.label)")
         } catch {
             errorBannerMessage = error.localizedDescription
@@ -790,7 +862,7 @@ final class AppModel {
             for idx in skills.indices where ids.contains(skills[idx].id) {
                 skills[idx].mode = mode
             }
-            refreshSkillAudit()
+            refreshSkillAuditAsync()
             showToast("Set \(targets.count) skills to \(mode.label)")
         } catch {
             errorBannerMessage = error.localizedDescription
@@ -803,7 +875,7 @@ final class AppModel {
         do {
             try skillStore.setAgentEnabled(runtime, enabled: !currentlyEnabled, for: skill)
             skills = try skillStore.loadSkills()
-            refreshSkillAudit()
+            refreshSkillAuditAsync()
             showToast("\(skill.name) \(currentlyEnabled ? "unlinked from" : "linked to") \(runtime.displayName)")
         } catch {
             errorBannerMessage = error.localizedDescription
@@ -826,7 +898,7 @@ final class AppModel {
             }
 
             skills = try skillStore.loadSkills()
-            refreshSkillAudit()
+            refreshSkillAuditAsync()
             // A rename in Raw mode changes the skill's identity; keep the page on the renamed skill
             if focus == .skill(skill.id), !skills.contains(where: { $0.id == skill.id }),
                let renamed = skills.first(where: { $0.name == newName }) {
@@ -903,7 +975,7 @@ final class AppModel {
             }
         }
 
-        refreshSkillAudit()
+        refreshSkillAuditAsync()
         lastAppliedProfileID = profile.id
 
         if !mcpWarnings.isEmpty {
@@ -931,7 +1003,7 @@ final class AppModel {
                         self.errorBannerMessage = error.localizedDescription
                     }
                 }
-                self.refreshSkillAudit()
+                self.refreshSkillAuditAsync()
                 guard skillsRestored else { return }
                 self.lastAppliedProfileID = previousProfileID
                 self.showToast(
@@ -1010,8 +1082,8 @@ final class AppModel {
                 isFavorite: false,
                 body: ""
             )
-            prompts = try vaultStore.loadPrompts()
-            refreshFolderTree()
+            upsertPromptInMemory(created)
+            refreshFolderTreeInMemory()
             searchQuery = ""
             section = targetFolder.isEmpty ? .prompts : .folder(targetFolder)
             focus = .prompt(created.id)
@@ -1030,7 +1102,7 @@ final class AppModel {
         markInternalWrite()
         do {
             let saved = try vaultStore.savePrompt(prompt)
-            prompts = try vaultStore.loadPrompts()
+            upsertPromptInMemory(saved, replacingOldID: prompt.id)
             // Retitling or moving a prompt changes its vault path; migrate metadata and keep focus intact
             if saved.id != prompt.id {
                 let usageStore = UsageTrackerStore(vaultStore: vaultStore)
@@ -1047,7 +1119,7 @@ final class AppModel {
                     focus = .prompt(saved.id)
                 }
             }
-            refreshFolderTree()
+            refreshFolderTreeInMemory()
             if !silent {
                 showToast("Saved “\(saved.title)”")
             }
@@ -1061,8 +1133,8 @@ final class AppModel {
         markInternalWrite()
         do {
             try vaultStore.deletePrompt(prompt)
-            prompts = try vaultStore.loadPrompts()
-            refreshFolderTree()
+            removePromptInMemory(id: prompt.id)
+            refreshFolderTreeInMemory()
             selectedPromptIDs.remove(prompt.id)
             if focus == .prompt(prompt.id) {
                 focus = nil
@@ -1116,7 +1188,8 @@ final class AppModel {
         guard !included.isEmpty else { return false }
 
         markInternalWrite()
-        var importedCount = 0
+        var createdItems: [PromptItem] = []
+        createdItems.reserveCapacity(included.count)
         do {
             for item in included {
                 let folder = item.folder.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -1138,7 +1211,7 @@ final class AppModel {
                 if !trimmedTarget.isEmpty {
                     extra["target"] = trimmedTarget
                 }
-                _ = try vaultStore.createPrompt(
+                let created = try vaultStore.createPrompt(
                     title: item.title,
                     folder: folder,
                     tags: mergedTags,
@@ -1146,14 +1219,17 @@ final class AppModel {
                     extraFrontmatter: extra,
                     body: item.body
                 )
-                importedCount += 1
+                createdItems.append(created)
             }
-            prompts = try vaultStore.loadPrompts()
-            refreshFolderTree()
+            for created in createdItems {
+                upsertPromptInMemory(created)
+            }
+            refreshFolderTreeInMemory()
             focus = nil
             searchQuery = ""
             section = .prompts
             showBulkIngestSheet = false
+            let importedCount = createdItems.count
             showToast("Imported \(importedCount) prompt\(importedCount == 1 ? "" : "s") to vault")
             return true
         } catch {

@@ -680,12 +680,8 @@ private struct MCPServerRow: View {
         )
         .contentShape(RoundedRectangle(cornerRadius: RuneMetrics.rowRadius, style: .continuous))
         .onHover { hovering in
-            if reduceMotion {
+            if isHovered != hovering {
                 isHovered = hovering
-            } else {
-                withAnimation(.easeOut(duration: 0.1)) {
-                    isHovered = hovering
-                }
             }
         }
     }

@@ -11,14 +11,27 @@ extension AppModel {
     // MARK: - Installed Harness Helpers
 
     var installedBundleIDs: Set<String> {
-        Set(installedHarnessesByBundleID.keys)
+        let rev = harnessesRevision
+        if let cached = derivedCache.installedBundleIDs, cached.rev == rev {
+            return cached.value
+        }
+        let ids = Set(installedHarnessesByBundleID.keys)
+        derivedCache.installedBundleIDs = (rev, ids)
+        return ids
     }
 
     /// Only built-in desktop harnesses actually installed on this Mac (keeps menus zero-noise for non-devs).
     var installedBuiltInHarnesses: [DesktopHarnessDescriptor] {
-        DesktopHarnessCatalog.allHarnesses.filter { harness in
-            DesktopHarnessCatalog.matchedBundleID(for: harness, installedBundleIDs: installedBundleIDs) != nil
+        let rev = harnessesRevision
+        if let cached = derivedCache.installedBuiltInHarnesses, cached.rev == rev {
+            return cached.value
         }
+        let ids = installedBundleIDs
+        let list = DesktopHarnessCatalog.allHarnesses.filter { harness in
+            DesktopHarnessCatalog.matchedBundleID(for: harness, installedBundleIDs: ids) != nil
+        }
+        derivedCache.installedBuiltInHarnesses = (rev, list)
+        return list
     }
 
     func installedInfo(for harness: DesktopHarnessDescriptor) -> InstalledAppInfo? {
@@ -57,9 +70,25 @@ extension AppModel {
     }
 
     func refreshInstalledHarnesses() {
+        lastHarnessRefreshAt = Date()
         installedHarnessesByBundleID = InstalledHarnessDetector.shared.refresh(
             customDesktopDestinations: destinationPayload.customDesktopDestinations
         )
+    }
+
+    /// Refreshes LaunchServices harness detection asynchronously only when the cache is older than `maxAge`.
+    func refreshInstalledHarnessesIfStale(maxAge: TimeInterval = 30) {
+        guard Date().timeIntervalSince(lastHarnessRefreshAt) >= maxAge else { return }
+        lastHarnessRefreshAt = Date()
+        let customs = destinationPayload.customDesktopDestinations
+        Task { @MainActor [weak self] in
+            // Yield a frame so window activation / Command Bar presentation stays instant
+            await Task.yield()
+            guard let self else { return }
+            self.installedHarnessesByBundleID = InstalledHarnessDetector.shared.refresh(
+                customDesktopDestinations: customs
+            )
+        }
     }
 
     func persistDestinations() {

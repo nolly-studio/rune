@@ -105,8 +105,8 @@ extension AppModel {
                 extraFrontmatter: extra,
                 body: cleanedBody
             )
-            prompts = try vaultStore.loadPrompts()
-            refreshFolderTree()
+            upsertPromptInMemory(created)
+            refreshFolderTreeInMemory()
             pendingCaptureDraft = nil
             let destination = created.folder.isEmpty ? "Vault" : created.folder
             showToast("Saved “\(created.title)” to \(destination)")

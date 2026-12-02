@@ -343,9 +343,7 @@ public struct GitVaultSyncService: Sendable {
             }
             let text = dateOut.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return nil }
-            let iso = ISO8601DateFormatter()
-            iso.formatOptions = [.withInternetDateTime]
-            return iso.date(from: text)
+            return RuneDateCoding.parseISO8601(text)
         }()
 
         return GitRepoInfo(

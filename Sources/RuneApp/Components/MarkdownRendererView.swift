@@ -15,8 +15,9 @@ struct MarkdownHeadingItem: Identifiable, Hashable {
 }
 
 enum MarkdownOutlineExtractor {
+    @MainActor
     static func headings(from rawMarkdown: String, stripFrontmatter: Bool = false) -> [MarkdownHeadingItem] {
-        MarkdownBlockParser.parse(rawMarkdown, stripFrontmatter: stripFrontmatter).compactMap { block in
+        MarkdownBlockParser.parseCached(rawMarkdown, stripFrontmatter: stripFrontmatter).compactMap { block in
             if case .heading(let id, let level, let text) = block, level <= 3 {
                 return MarkdownHeadingItem(id: id, level: level, text: text)
             }
@@ -61,9 +62,39 @@ private enum MarkdownBlock: Identifiable {
 }
 
 private enum MarkdownBlockParser {
+    private struct CacheKey: Hashable {
+        let markdown: String
+        let stripFrontmatter: Bool
+    }
+
+    @MainActor
+    private static var cache: [CacheKey: [MarkdownBlock]] = [:]
+    @MainActor
+    private static var cacheOrder: [CacheKey] = []
+    private static let maxCacheEntries = 32
+
+    private static let calloutRegex = try! NSRegularExpression(pattern: #"^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]"#)
+    private static let orderedListRegex = try! NSRegularExpression(pattern: #"^(\d+)[.)]\s+"#)
+
+    @MainActor
+    static func parseCached(_ rawMarkdown: String, stripFrontmatter: Bool = false) -> [MarkdownBlock] {
+        let key = CacheKey(markdown: rawMarkdown, stripFrontmatter: stripFrontmatter)
+        if let cached = cache[key] {
+            return cached
+        }
+        let parsed = parse(rawMarkdown, stripFrontmatter: stripFrontmatter)
+        if cache.count >= maxCacheEntries, let oldest = cacheOrder.first {
+            cacheOrder.removeFirst()
+            cache.removeValue(forKey: oldest)
+        }
+        cache[key] = parsed
+        cacheOrder.append(key)
+        return parsed
+    }
+
     static func parse(_ rawMarkdown: String, stripFrontmatter: Bool = false) -> [MarkdownBlock] {
-        let stripped = (stripFrontmatter ? FrontmatterParser.parse(rawMarkdown).body : rawMarkdown)
-            .replacingOccurrences(of: "\r\n", with: "\n")
+        let base = stripFrontmatter ? FrontmatterParser.parse(rawMarkdown).body : rawMarkdown
+        let stripped = base.utf8.contains(13) ? base.replacingOccurrences(of: "\r\n", with: "\n") : base
         let lines = stripped.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
 
         var blocks: [MarkdownBlock] = []
@@ -166,11 +197,12 @@ private enum MarkdownBlockParser {
                 }
                 var calloutKind: String?
                 if let first = quoteLines.first,
-                   let match = first.range(of: #"^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]"#, options: .regularExpression) {
-                    calloutKind = String(first[match])
-                        .replacingOccurrences(of: "[!", with: "")
-                        .replacingOccurrences(of: "]", with: "")
-                    let remainder = String(first[match.upperBound...]).trimmingCharacters(in: .whitespaces)
+                   first.hasPrefix("[!"),
+                   let m = calloutRegex.firstMatch(in: first, range: NSRange(first.startIndex..<first.endIndex, in: first)),
+                   let fullMatch = Range(m.range, in: first),
+                   let kindRange = Range(m.range(at: 1), in: first) {
+                    calloutKind = String(first[kindRange])
+                    let remainder = String(first[fullMatch.upperBound...]).trimmingCharacters(in: .whitespaces)
                     if remainder.isEmpty {
                         quoteLines.removeFirst()
                     } else {
@@ -279,9 +311,11 @@ private enum MarkdownBlockParser {
         }
 
         // Ordered list: 1. , 2)
-        if let match = rest.range(of: #"^(\d+)[.)]\s+"#, options: .regularExpression) {
-            let prefix = String(rest[match]).trimmingCharacters(in: .whitespaces)
-            let body = String(rest[match.upperBound...])
+        if let firstByte = rest.utf8.first, firstByte >= 48 && firstByte <= 57,
+           let m = orderedListRegex.firstMatch(in: rest, range: NSRange(rest.startIndex..<rest.endIndex, in: rest)),
+           let fullMatch = Range(m.range, in: rest) {
+            let prefix = String(rest[fullMatch]).trimmingCharacters(in: .whitespaces)
+            let body = String(rest[fullMatch.upperBound...])
             return .init(id: id, indentLevel: indentLevel, marker: .ordered(prefix), text: body)
         }
 
@@ -329,13 +363,13 @@ struct MarkdownReaderView: View {
     private var scale: CGFloat { bodySize / 14 }
 
     var body: some View {
-        let parsedBlocks = MarkdownBlockParser.parse(markdown, stripFrontmatter: stripFrontmatter)
+        let parsedBlocks = MarkdownBlockParser.parseCached(markdown, stripFrontmatter: stripFrontmatter)
         let definitions: [String: PromptVariable] = variableValues == nil ? [:] : Dictionary(
             PromptTemplateEngine.extractVariables(from: markdown).map { ($0.name, $0) },
             uniquingKeysWith: { first, _ in first }
         )
 
-        VStack(alignment: .leading, spacing: 0) {
+        LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(Array(parsedBlocks.enumerated()), id: \.element.id) { index, block in
                 blockView(block, isFirst: index == 0, variableDefinitions: definitions)
             }
@@ -558,7 +592,7 @@ struct MarkdownReaderView: View {
         } else {
             // Template view (skills, previews): show raw placeholders (including multiline, choice, dynamic) as quiet code chips
             let plain = String(attr.characters)
-            if let regex = Self.placeholderRegex {
+            if plain.utf8.contains(123), let regex = Self.placeholderRegex {
                 let nsRange = NSRange(plain.startIndex..<plain.endIndex, in: plain)
                 for match in regex.matches(in: plain, range: nsRange) {
                     guard let swiftRange = Range(match.range, in: plain),
@@ -606,6 +640,7 @@ struct MarkdownReaderView: View {
     /// Markdown parser passes it through untouched and `styledInline` can find it afterwards.
     private func markedVariables(in text: String, definitions: [String: PromptVariable]) -> String {
         guard let values = variableValues,
+              text.utf8.contains(123),
               let regex = Self.placeholderRegex else {
             return text
         }

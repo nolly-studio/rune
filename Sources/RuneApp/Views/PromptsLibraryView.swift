@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import RuneCore
 
 /// Prompts as one centered column: title, the search field, sort/select controls, pinned quick-copies,
@@ -7,7 +8,6 @@ import RuneCore
 struct PromptsLibraryView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @FocusState private var isSearchFocused: Bool
 
     @State private var copiedID: String?
     @State private var showBatchTagPopover = false
@@ -17,11 +17,6 @@ struct PromptsLibraryView: View {
 
     private var query: String {
         model.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var isFolderSection: Bool {
-        if case .folder = model.section { return true }
-        return false
     }
 
     private var activeMountedVault: MountedVault? {
@@ -34,180 +29,94 @@ struct PromptsLibraryView: View {
         return model.teamSkills(forMountedVaultID: vault.id)
     }
 
-    private var items: [PromptItem] {
-        model.sortedFilteredPrompts
-    }
-
-    private var visibleItemIDs: Set<String> {
-        Set(items.map(\.id))
-    }
-
-    private var allVisibleSelected: Bool {
-        !items.isEmpty && visibleItemIDs.isSubset(of: model.selectedPromptIDs)
-    }
-
-    /// Nothing here at all, as opposed to nothing matching a search.
-    private var isSectionEmpty: Bool {
-        query.isEmpty && items.isEmpty
-    }
-
-    private var isLibraryEmpty: Bool {
-        isSectionEmpty && model.prompts.isEmpty
-    }
-
-    private var selectedCount: Int {
-        model.selectedPrompts.count
-    }
-
-    private func effectiveDate(for prompt: PromptItem) -> Date {
-        if model.promptSortOrder == .recentlyUsed, let record = model.usageRecords[prompt.id] {
-            return record.lastUsedAt
-        }
-        return prompt.updatedAt
-    }
-
-    private var dayGroups: [(label: String, items: [PromptItem])] {
-        var groups: [(label: String, items: [PromptItem])] = []
-        for prompt in items {
-            let label = RuneDates.dayLabel(for: effectiveDate(for: prompt))
-            if groups.last?.label == label {
-                groups[groups.count - 1].items.append(prompt)
-            } else {
-                groups.append((label, [prompt]))
-            }
-        }
-        return groups
-    }
-
-    private var subtitle: String {
-        let count = items.count
-        let noun = count == 1 ? "prompt" : "prompts"
-        if isSectionEmpty {
-            switch model.section {
-            case .prompts, .skills, .mcps: return "Everything you reuse with AI, in one place"
-            case .pinned: return "The prompts you reach for most"
-            case .mountedVault: return "No prompts in this mounted vault yet"
-            case .folder, .tag: return ""
-            }
-        }
-        switch model.section {
-        case .pinned:
-            return "\(count) \(noun) you reach for most"
-        case .folder(let folderPath):
-            if let inherited = model.folderDefaultDestination(for: folderPath) {
-                return "\(count) \(noun) in this folder · Sends to \(inherited.displayName)"
-            }
-            return "\(count) \(noun) in this folder"
-        case .tag:
-            return "\(count) \(noun) with this tag"
-        case .mountedVault(let vaultID):
-            guard let vault = model.mountedVault(forID: vaultID) else {
-                return "\(count) \(noun) in mounted vault"
-            }
-            var parts = ["\(count) \(noun)"]
-            parts.append(vault.accessMode == .readOnly ? "Read-only" : "Read & write")
-            if let branch = vault.gitBranch, !branch.isEmpty {
-                parts.append(branch)
-            }
-            let state = model.syncState(forMountedVaultID: vaultID)
-            switch state {
-            case .syncing: parts.append("Syncing…")
-            case .upToDate: parts.append("Up to date")
-            case .dirtyLocal: parts.append("Local edits")
-            case .diverged: parts.append("Branch diverged")
-            case .missingOnDisk: parts.append("Missing on disk")
-            case .error: parts.append("Sync error")
-            case .localOnly: parts.append("Local folder")
-            case .idle: break
-            }
-            return parts.joined(separator: " · ")
-        case .prompts, .skills, .mcps:
-            let folders = model.allFolderPaths.count
-            let total = model.prompts.count
-            let promptWord = total == 1 ? "prompt" : "prompts"
-            if folders == 0 {
-                return "\(total) \(promptWord)"
-            }
-            return "\(total) \(promptWord) across \(folders) \(folders == 1 ? "folder" : "folders")"
+    private func selectedCount(in snapshot: PromptLibrarySnapshot) -> Int {
+        guard !model.selectedPromptIDs.isEmpty else { return 0 }
+        return model.selectedPromptIDs.reduce(0) { partial, id in
+            partial + (snapshot.visibleItemIDs.contains(id) ? 1 : 0)
         }
     }
 
     var body: some View {
+        let snapshot = model.promptLibrarySnapshot
+        let currentSelectedCount = selectedCount(in: snapshot)
+        let currentMountedVault = activeMountedVault
+        let currentTeamSkills = activeMountedTeamSkills
+
         ZStack(alignment: .bottom) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(model.sectionTitle)
-                        .font(RuneType.display(38))
-                        .tracking(-0.7)
-                        .foregroundStyle(RuneColors.ink)
-                        .lineLimit(2)
+            if snapshot.isSectionEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        pageTitleBlock(snapshot: snapshot, activeMountedVault: currentMountedVault)
 
-                    if !subtitle.isEmpty {
-                        Text(subtitle)
-                            .font(.system(size: 14.5))
-                            .foregroundStyle(RuneColors.ink3)
-                            .padding(.top, 8)
-                    }
-
-                    if let vault = activeMountedVault, let syncError = vault.lastSyncError, !syncError.isEmpty {
-                        HStack(spacing: 8) {
-                            VaultSyncDotView(state: model.syncState(forMountedVaultID: vault.id), size: 7)
-                            Text(syncError)
-                                .font(RuneType.rowMeta)
-                                .foregroundStyle(RuneColors.ink2)
-                                .lineLimit(2)
-                            Spacer(minLength: 8)
-                            if vault.isGitBacked {
-                                Button("Retry Sync") {
-                                    Task { await model.syncMountedVault(id: vault.id) }
-                                }
-                                .buttonStyle(RuneChipButtonStyle(height: 26, horizontalPadding: 10))
-                            }
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(RuneColors.whisperSurface))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(RuneColors.line, lineWidth: 1))
-                        .padding(.top, 14)
-                    }
-
-                    if !isLibraryEmpty, model.section == .prompts, !model.isSelectingPrompts, model.shouldShowCompanionCard {
-                        CompanionSkillCard()
-                            .padding(.top, 24)
-                            .transition(.opacity)
-                    }
-
-                    if isSectionEmpty {
-                        if !activeMountedTeamSkills.isEmpty {
-                            TeamSkillsSectionView(candidates: activeMountedTeamSkills)
+                        if !currentTeamSkills.isEmpty {
+                            TeamSkillsSectionView(candidates: currentTeamSkills)
                                 .padding(.top, 24)
                         }
-                        emptyState
+
+                        emptyState(snapshot: snapshot, activeMountedVault: currentMountedVault)
 
                         // With nothing saved yet, writing the first prompt comes before connecting apps
-                        if isLibraryEmpty, model.section == .prompts, model.shouldShowCompanionCard {
+                        if snapshot.isLibraryEmpty, model.section == .prompts, model.shouldShowCompanionCard {
                             CompanionSkillCard()
                                 .transition(.opacity)
                         }
-                    } else {
-                        browser
-
-                        if query.isEmpty, !activeMountedTeamSkills.isEmpty {
-                            TeamSkillsSectionView(candidates: activeMountedTeamSkills)
-                                .padding(.top, 28)
-                        }
                     }
+                    .frame(maxWidth: RuneMetrics.columnWidth - 48, alignment: .leading)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 16)
+                    .padding(.bottom, 64)
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: RuneMetrics.columnWidth - 48, alignment: .leading)
-                .padding(.horizontal, 24)
-                .padding(.top, 16)
-                .padding(.bottom, model.isSelectingPrompts ? 124 : 64)
-                .frame(maxWidth: .infinity)
+                .hideScrollEdgeEffectOnTahoe()
+            } else {
+                VirtualizedPromptScrollView(
+                    entries: snapshot.entries,
+                    scrollResetToken: model.section,
+                    bottomPadding: model.isSelectingPrompts ? 124 : 64,
+                    isSelectingPrompts: model.isSelectingPrompts,
+                    selectedPromptIDs: model.selectedPromptIDs,
+                    selectedCount: currentSelectedCount,
+                    copiedID: copiedID,
+                    showsSourceAvatars: model.showsSourceAvatars,
+                    header: PromptsLibraryHeaderView(
+                        snapshot: snapshot,
+                        activeMountedVault: currentMountedVault,
+                        copiedID: copiedID,
+                        onCopyPrompt: { copy($0) }
+                    )
+                    .environment(model),
+                    footer: PromptsLibraryFooterView(
+                        isEmpty: snapshot.entries.isEmpty,
+                        query: query,
+                        teamSkills: currentTeamSkills,
+                        emptyContent: {
+                            emptyState(snapshot: snapshot, activeMountedVault: currentMountedVault)
+                        }
+                    )
+                    .environment(model),
+                    makeRowView: { state in
+                        PromptRow(
+                            state: state,
+                            onPrimaryAction: {
+                                let prompt = state.data.prompt
+                                if model.isSelectingPrompts && !prompt.isFromMountedVault && !prompt.isReadOnly {
+                                    model.togglePromptSelection(prompt.id)
+                                } else {
+                                    model.openPrompt(prompt.id)
+                                }
+                            },
+                            onCopy: { copy(state.data.prompt) },
+                            onTogglePin: { model.toggleFavorite(state.data.prompt) }
+                        )
+                    },
+                    makeContextMenu: { prompt in
+                        buildContextMenu(for: prompt)
+                    }
+                )
             }
-            .hideScrollEdgeEffectOnTahoe()
 
             if model.isSelectingPrompts {
-                floatingBatchBar
+                floatingBatchBar(selectedCount: currentSelectedCount)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -222,10 +131,8 @@ struct PromptsLibraryView: View {
             }
         }
         .onAppear {
-            model.loadUsageAndFolders()
-            consumePendingSearchFocus()
+            model.loadUsageAndFoldersIfNeeded()
         }
-        .onChange(of: model.focusOmnibarTick) { _, _ in consumePendingSearchFocus() }
         .onChange(of: model.section) { _, _ in
             if model.isSelectingPrompts {
                 model.clearPromptSelection()
@@ -237,7 +144,7 @@ struct PromptsLibraryView: View {
             }
         }
         .alert(
-            "Move \(selectedCount) \(selectedCount == 1 ? "prompt" : "prompts") to Trash?",
+            "Move \(currentSelectedCount) \(currentSelectedCount == 1 ? "prompt" : "prompts") to Trash?",
             isPresented: $showBatchDeleteConfirm
         ) {
             Button("Cancel", role: .cancel) {}
@@ -249,280 +156,190 @@ struct PromptsLibraryView: View {
         }
     }
 
-    /// Search, sort and the list: only once there is something to search, sort or list.
-    @ViewBuilder
-    private var browser: some View {
-        @Bindable var model = model
-
-        RuneSearchField(
-            text: $model.searchQuery,
-            placeholder: "Search prompts, or # for tags…",
-            isFocused: $isSearchFocused
-        )
-        .padding(.top, 26)
-
-        if !tagSuggestions.isEmpty {
-            tagSuggestionChips
-                .padding(.top, 12)
-        }
-
-        if query.isEmpty, model.section == .prompts, !model.pinnedPrompts.isEmpty, !model.isSelectingPrompts {
-            quickCopies
-                .padding(.top, 10)
-        }
-
-        controlsRow
-            .padding(.top, 12)
-
-        VStack(alignment: .leading, spacing: 0) {
-            Rectangle()
-                .fill(RuneColors.line)
-                .frame(height: 1)
-                .padding(.bottom, 24)
-
-            list
-        }
-        .padding(.horizontal, -12)
-        .padding(.top, 16)
-    }
-
-    // MARK: - Controls Row (Sort + Select)
-
-    private var controlsRow: some View {
-        HStack(spacing: 8) {
-            SortOrderMenu(selection: Binding(
-                get: { model.promptSortOrder },
-                set: { model.promptSortOrder = $0 }
-            ))
-
-            Spacer(minLength: 8)
-
-            if model.isSelectingPrompts {
-                if !items.isEmpty {
-                    Button(allVisibleSelected ? "Deselect all" : "Select all") {
-                        if allVisibleSelected {
-                            model.selectedPromptIDs.subtract(visibleItemIDs)
-                        } else {
-                            model.selectedPromptIDs.formUnion(visibleItemIDs)
-                        }
-                    }
-                    .buttonStyle(RuneChipButtonStyle(height: 30, horizontalPadding: 10))
-                }
-
-                Button("Done") {
-                    model.clearPromptSelection()
-                }
-                .buttonStyle(RuneChipButtonStyle(isSelected: true, height: 30, horizontalPadding: 11))
-            } else if !items.isEmpty && activeMountedVault == nil {
-                Button {
-                    model.selectedPromptIDs.removeAll()
-                    model.isSelectingPrompts = true
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "checkmark.circle")
-                            .font(.system(size: 12, weight: .medium))
-                        Text("Select")
-                    }
-                }
-                .buttonStyle(RuneChipButtonStyle(height: 30, horizontalPadding: 11))
-                .help("Select multiple prompts to move, tag, export, or delete")
-            }
-        }
-    }
-
-    // MARK: - Tag suggestions
-
-    private var tagSuggestions: [TagSummary] {
-        Array(model.tagSuggestions.prefix(24))
-    }
-
-    private var tagSuggestionChips: some View {
-        RuneFlowLayout(horizontalSpacing: 4, verticalSpacing: 4) {
-            ForEach(tagSuggestions) { tag in
-                Button {
-                    model.searchQuery = PromptSearchQuery(model.searchQuery).completing(with: tag.name)
-                    isSearchFocused = true
-                } label: {
-                    HStack(spacing: 5) {
-                        Text("#\(tag.name)")
-                        Text("\(tag.count)")
-                            .font(RuneType.caption)
-                            .monospacedDigit()
-                            .foregroundStyle(RuneColors.ink4)
-                    }
-                }
-                .buttonStyle(RuneChipButtonStyle(height: 28, horizontalPadding: 10))
-                .help("\(tag.count) \(tag.count == 1 ? "prompt" : "prompts") tagged #\(tag.name)")
-            }
-        }
-        .padding(.horizontal, -4)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Tags")
-    }
-
-    // MARK: - Pinned quick copies
-
-    private var quickCopies: some View {
-        HStack(spacing: 2) {
-            ForEach(model.pinnedPrompts.prefix(3)) { prompt in
-                Button {
-                    copy(prompt)
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: copiedID == prompt.id ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(copiedID == prompt.id ? RuneColors.statusOn : RuneColors.ink4)
-                            .frame(width: 14)
-                        Text(prompt.title)
-                    }
-                }
-                .buttonStyle(RuneChipButtonStyle(horizontalPadding: 10))
-                .help("Copy, or fill in what is required")
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, -4)
-    }
-
-    // MARK: - List
+    // MARK: - Shared Title Header Block (for Empty-Section Branch)
 
     @ViewBuilder
-    private var list: some View {
-        if items.isEmpty {
-            emptyState
-        } else if !query.isEmpty {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                RuneGroupLabel(text: "\(items.count) \(items.count == 1 ? "result" : "results")")
-                ForEach(items) { prompt in
-                    row(prompt)
-                }
-            }
-        } else if model.promptSortOrder.usesDayGroups {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(dayGroups.enumerated()), id: \.element.label) { index, group in
-                    RuneGroupLabel(text: group.label)
-                        .padding(.top, index == 0 ? 0 : 24)
-                    ForEach(group.items) { prompt in
-                        row(prompt)
-                    }
-                }
-            }
-        } else {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                RuneGroupLabel(
-                    text: model.promptSortOrder == .mostUsed ? "Most used" : "Alphabetical",
-                    count: items.count
-                )
-                ForEach(items) { prompt in
-                    row(prompt)
-                }
-            }
+    private func pageTitleBlock(snapshot: PromptLibrarySnapshot, activeMountedVault: MountedVault?) -> some View {
+        Text(model.sectionTitle)
+            .font(RuneType.display(38))
+            .tracking(-0.7)
+            .foregroundStyle(RuneColors.ink)
+            .lineLimit(2)
+
+        if !snapshot.subtitle.isEmpty {
+            Text(snapshot.subtitle)
+                .font(.system(size: 14.5))
+                .foregroundStyle(RuneColors.ink3)
+                .padding(.top, 8)
         }
-    }
 
-    private func row(_ prompt: PromptItem) -> some View {
-        let isSelected = model.selectedPromptIDs.contains(prompt.id)
-        let usageRecord = model.usageRecords[prompt.id]
-        let dragCount = (model.isSelectingPrompts && isSelected && selectedCount > 1) ? selectedCount : 1
-        let mountedVault = model.mountedVault(for: prompt)
-        let mountedSyncState = mountedVault.map { model.syncState(forMountedVaultID: $0.id) }
-
-        return PromptRow(
-            prompt: prompt,
-            showsFolder: !isFolderSection,
-            isCopied: copiedID == prompt.id,
-            isSelecting: model.isSelectingPrompts && !prompt.isFromMountedVault && !prompt.isReadOnly,
-            isSelected: isSelected,
-            sortOrder: model.promptSortOrder,
-            usageRecord: usageRecord,
-            displayDate: effectiveDate(for: prompt),
-            mountedVault: mountedVault,
-            mountedSyncState: mountedSyncState,
-            onPrimaryAction: {
-                if model.isSelectingPrompts && !prompt.isFromMountedVault && !prompt.isReadOnly {
-                    model.togglePromptSelection(prompt.id)
-                } else {
-                    model.openPrompt(prompt.id)
-                }
-            },
-            onCopy: { copy(prompt) },
-            onTogglePin: { model.toggleFavorite(prompt) }
-        )
-        .draggable(prompt.id) {
+        if let vault = activeMountedVault, let syncError = vault.lastSyncError, !syncError.isEmpty {
             HStack(spacing: 8) {
-                Image(systemName: dragCount > 1 ? "doc.on.doc" : "doc.text")
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(RuneColors.ink3)
-                Text(dragCount > 1 ? "\(dragCount) prompts" : prompt.title)
-                    .font(RuneType.control)
-                    .foregroundStyle(RuneColors.ink)
-                    .lineLimit(1)
+                VaultSyncDotView(state: model.syncState(forMountedVaultID: vault.id), size: 7)
+                Text(syncError)
+                    .font(RuneType.rowMeta)
+                    .foregroundStyle(RuneColors.ink2)
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                if vault.isGitBacked {
+                    Button("Retry Sync") {
+                        Task { await model.syncMountedVault(id: vault.id) }
+                    }
+                    .buttonStyle(RuneChipButtonStyle(height: 26, horizontalPadding: 10))
+                }
             }
             .padding(.horizontal, 12)
-            .frame(height: 32)
-            .runeRaised(Capsule(style: .continuous))
+            .padding(.vertical, 9)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(RuneColors.whisperSurface))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(RuneColors.line, lineWidth: 1))
+            .padding(.top, 14)
         }
-        .contextMenu {
-            let resolved = model.resolvedDestination(for: prompt)
-            Button("Open") { model.openPrompt(prompt.id) }
-            Button("Copy Prompt") { copy(prompt) }
-            Button("Send to \(resolved.displayName)") {
-                launchPromptFromLibrary(prompt, destinationID: nil)
-            }
-            Menu("Send to…") {
-                DestinationLaunchMenuItems(
-                    activeDestinationID: resolved.id,
-                    onLaunchID: { destinationID in
-                        launchPromptFromLibrary(prompt, destinationID: destinationID)
-                    }
-                )
-            }
-            Divider()
-            if prompt.isFromMountedVault {
-                Button("Copy to Personal Vault") {
-                    model.copyMountedPromptToPersonalVault(prompt)
-                }
-                if !prompt.isReadOnly {
-                    Button(prompt.isFavorite ? "Unpin" : "Pin") { model.toggleFavorite(prompt) }
-                }
-                Divider()
-                Button("Share / Export…") {
-                    model.exportTarget = .prompt(prompt)
-                }
-                Button("Reveal in Finder") { model.revealInFinder(prompt.fileURL) }
-            } else {
-                Button("Duplicate") { model.duplicatePrompt(prompt) }
-                Button(prompt.isFavorite ? "Unpin" : "Pin") { model.toggleFavorite(prompt) }
-                Divider()
-                Menu("Move to Folder") {
-                    Button("Vault Root") {
-                        model.movePrompt(prompt.id, toFolder: "")
-                    }
-                    .disabled(prompt.folder.isEmpty)
+    }
 
-                    if !model.allFolderPaths.isEmpty {
-                        Divider()
-                        ForEach(model.allFolderPaths, id: \.self) { folderPath in
-                            Button(folderPath) {
-                                model.movePrompt(prompt.id, toFolder: folderPath)
-                            }
-                            .disabled(prompt.folder == folderPath)
-                        }
-                    }
+    // MARK: - Lazy Right-Click NSMenu
+
+    private func buildContextMenu(for prompt: PromptItem) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let resolved = model.resolvedDestination(for: prompt)
+
+        menu.addActionItem(title: "Open") { [model] in
+            model.openPrompt(prompt.id)
+        }
+        menu.addActionItem(title: "Copy Prompt") {
+            copy(prompt)
+        }
+        menu.addActionItem(title: "Send to \(resolved.displayName)") {
+            launchPromptFromLibrary(prompt, destinationID: nil)
+        }
+
+        // Send to… submenu
+        let sendSubmenu = NSMenu()
+        sendSubmenu.autoenablesItems = false
+        let installedHarnesses = model.installedBuiltInHarnesses
+        let customApps = model.destinationPayload.customDesktopDestinations
+        let customWeb = model.destinationPayload.customWebDestinations
+
+        if !installedHarnesses.isEmpty {
+            sendSubmenu.addItem(.sectionHeader(title: "Desktop Apps"))
+            for harness in installedHarnesses {
+                sendSubmenu.addActionItem(
+                    title: harness.displayName,
+                    systemImage: resolved.id == harness.id ? nil : harness.systemImage,
+                    isChecked: resolved.id == harness.id
+                ) {
+                    launchPromptFromLibrary(prompt, destinationID: harness.id)
                 }
-                Button("Share / Export…") {
-                    model.exportTarget = .prompt(prompt)
-                }
-                Button("Reveal in Finder") { model.revealInFinder(prompt.fileURL) }
-                Divider()
-                Button("Move to Trash", role: .destructive) { model.deletePrompt(prompt) }
             }
         }
+
+        if !customApps.isEmpty || !customWeb.isEmpty {
+            if !sendSubmenu.items.isEmpty { sendSubmenu.addItem(.separator()) }
+            sendSubmenu.addItem(.sectionHeader(title: "Custom Destinations"))
+            for app in customApps {
+                sendSubmenu.addActionItem(
+                    title: app.name,
+                    systemImage: resolved.id == app.id ? nil : "app",
+                    isChecked: resolved.id == app.id
+                ) {
+                    launchPromptFromLibrary(prompt, destinationID: app.id)
+                }
+            }
+            for web in customWeb {
+                let sym = web.iconSymbol.isEmpty ? "globe" : web.iconSymbol
+                sendSubmenu.addActionItem(
+                    title: web.name,
+                    systemImage: resolved.id == web.id ? nil : sym,
+                    isChecked: resolved.id == web.id
+                ) {
+                    launchPromptFromLibrary(prompt, destinationID: web.id)
+                }
+            }
+        }
+
+        if !sendSubmenu.items.isEmpty { sendSubmenu.addItem(.separator()) }
+        sendSubmenu.addItem(.sectionHeader(title: "Web AI"))
+        for web in WebDestinationCatalog.allWebTargets {
+            sendSubmenu.addActionItem(
+                title: web.displayName,
+                systemImage: resolved.id == web.id ? nil : web.systemImage,
+                isChecked: resolved.id == web.id
+            ) {
+                launchPromptFromLibrary(prompt, destinationID: web.id)
+            }
+        }
+        sendSubmenu.addItem(.separator())
+        sendSubmenu.addActionItem(title: "Manage Destinations…") { [model] in
+            model.openSettings(tab: .destinations)
+        }
+
+        let sendToItem = NSMenuItem(title: "Send to…", action: nil, keyEquivalent: "")
+        sendToItem.submenu = sendSubmenu
+        menu.addItem(sendToItem)
+
+        menu.addItem(.separator())
+
+        if prompt.isFromMountedVault {
+            menu.addActionItem(title: "Copy to Personal Vault") { [model] in
+                model.copyMountedPromptToPersonalVault(prompt)
+            }
+            if !prompt.isReadOnly {
+                menu.addActionItem(title: prompt.isFavorite ? "Unpin" : "Pin") { [model] in
+                    model.toggleFavorite(prompt)
+                }
+            }
+            menu.addItem(.separator())
+            menu.addActionItem(title: "Share / Export…") { [model] in
+                model.exportTarget = .prompt(prompt)
+            }
+            menu.addActionItem(title: "Reveal in Finder") { [model] in
+                model.revealInFinder(prompt.fileURL)
+            }
+        } else {
+            menu.addActionItem(title: "Duplicate") { [model] in
+                model.duplicatePrompt(prompt)
+            }
+            menu.addActionItem(title: prompt.isFavorite ? "Unpin" : "Pin") { [model] in
+                model.toggleFavorite(prompt)
+            }
+            menu.addItem(.separator())
+
+            let moveSubmenu = NSMenu()
+            moveSubmenu.autoenablesItems = false
+            moveSubmenu.addActionItem(title: "Vault Root", isEnabled: !prompt.folder.isEmpty) { [model] in
+                model.movePrompt(prompt.id, toFolder: "")
+            }
+            let folders = model.allFolderPaths
+            if !folders.isEmpty {
+                moveSubmenu.addItem(.separator())
+                for folderPath in folders {
+                    moveSubmenu.addActionItem(title: folderPath, isEnabled: prompt.folder != folderPath) { [model] in
+                        model.movePrompt(prompt.id, toFolder: folderPath)
+                    }
+                }
+            }
+            let moveItem = NSMenuItem(title: "Move to Folder", action: nil, keyEquivalent: "")
+            moveItem.submenu = moveSubmenu
+            menu.addItem(moveItem)
+
+            menu.addActionItem(title: "Share / Export…") { [model] in
+                model.exportTarget = .prompt(prompt)
+            }
+            menu.addActionItem(title: "Reveal in Finder") { [model] in
+                model.revealInFinder(prompt.fileURL)
+            }
+            menu.addItem(.separator())
+            menu.addActionItem(title: "Move to Trash") { [model] in
+                model.deletePrompt(prompt)
+            }
+        }
+
+        return menu
     }
 
     // MARK: - Floating Batch Bar
 
-    private var floatingBatchBar: some View {
+    private func floatingBatchBar(selectedCount: Int) -> some View {
         let bottomInset: CGFloat = 20
         let hasSelection = selectedCount > 0
 
@@ -649,7 +466,7 @@ struct PromptsLibraryView: View {
     // MARK: - Empty State
 
     @ViewBuilder
-    private var emptyState: some View {
+    private func emptyState(snapshot: PromptLibrarySnapshot, activeMountedVault: MountedVault?) -> some View {
         if !query.isEmpty {
             RuneEmptyState(
                 artwork: .search,
@@ -659,7 +476,7 @@ struct PromptsLibraryView: View {
             ) {
                 Button("Clear search") {
                     model.searchQuery = ""
-                    isSearchFocused = true
+                    model.triggerOmnibarFocus()
                 }
                 .buttonStyle(RunePillButtonStyle(height: 36, horizontalPadding: 16))
             }
@@ -775,11 +592,222 @@ struct PromptsLibraryView: View {
         }
         model.launchPrompt(prompt, destinationID: destinationID)
     }
+}
+
+// MARK: - Persistent Header & Footer Inside Virtualized Scroll View
+
+/// Owns `@FocusState` locally inside the persistent header `NSHostingView` so `⌘K` and tag-chip
+/// completion reliably focus `RuneSearchField` without ever getting recycled during scrolling.
+private struct PromptsLibraryHeaderView: View {
+    @Environment(AppModel.self) private var model
+    @FocusState private var isSearchFocused: Bool
+
+    let snapshot: PromptLibrarySnapshot
+    let activeMountedVault: MountedVault?
+    let copiedID: String?
+    let onCopyPrompt: (PromptItem) -> Void
+
+    private var query: String {
+        model.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var allVisibleSelected: Bool {
+        !snapshot.items.isEmpty && snapshot.visibleItemIDs.isSubset(of: model.selectedPromptIDs)
+    }
+
+    var body: some View {
+        @Bindable var model = model
+
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(model.sectionTitle)
+                    .font(RuneType.display(38))
+                    .tracking(-0.7)
+                    .foregroundStyle(RuneColors.ink)
+                    .lineLimit(2)
+
+                if !snapshot.subtitle.isEmpty {
+                    Text(snapshot.subtitle)
+                        .font(.system(size: 14.5))
+                        .foregroundStyle(RuneColors.ink3)
+                        .padding(.top, 8)
+                }
+
+                if let vault = activeMountedVault, let syncError = vault.lastSyncError, !syncError.isEmpty {
+                    HStack(spacing: 8) {
+                        VaultSyncDotView(state: model.syncState(forMountedVaultID: vault.id), size: 7)
+                        Text(syncError)
+                            .font(RuneType.rowMeta)
+                            .foregroundStyle(RuneColors.ink2)
+                            .lineLimit(2)
+                        Spacer(minLength: 8)
+                        if vault.isGitBacked {
+                            Button("Retry Sync") {
+                                Task { await model.syncMountedVault(id: vault.id) }
+                            }
+                            .buttonStyle(RuneChipButtonStyle(height: 26, horizontalPadding: 10))
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(RuneColors.whisperSurface))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(RuneColors.line, lineWidth: 1))
+                    .padding(.top, 14)
+                }
+
+                if !snapshot.isLibraryEmpty, model.section == .prompts, !model.isSelectingPrompts, model.shouldShowCompanionCard {
+                    CompanionSkillCard()
+                        .padding(.top, 24)
+                        .transition(.opacity)
+                }
+
+                RuneSearchField(
+                    text: $model.searchQuery,
+                    placeholder: "Search prompts, or # for tags…",
+                    isFocused: $isSearchFocused
+                )
+                .padding(.top, 26)
+
+                if !snapshot.tagSuggestions.isEmpty {
+                    tagSuggestionChips
+                        .padding(.top, 12)
+                }
+
+                if query.isEmpty, model.section == .prompts, !model.pinnedPrompts.isEmpty, !model.isSelectingPrompts {
+                    quickCopies
+                        .padding(.top, 10)
+                }
+
+                controlsRow
+                    .padding(.top, 12)
+            }
+            .padding(.horizontal, 12)
+
+            Rectangle()
+                .fill(RuneColors.line)
+                .frame(height: 1)
+                .padding(.horizontal, 12)
+                .padding(.top, 16)
+                .padding(.bottom, 24)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onAppear { consumePendingSearchFocus() }
+        .onChange(of: model.focusOmnibarTick) { _, _ in consumePendingSearchFocus() }
+    }
+
+    private var controlsRow: some View {
+        HStack(spacing: 8) {
+            SortOrderMenu(selection: Binding(
+                get: { model.promptSortOrder },
+                set: { model.promptSortOrder = $0 }
+            ))
+
+            Spacer(minLength: 8)
+
+            if model.isSelectingPrompts {
+                if !snapshot.items.isEmpty {
+                    Button(allVisibleSelected ? "Deselect all" : "Select all") {
+                        if allVisibleSelected {
+                            model.selectedPromptIDs.subtract(snapshot.visibleItemIDs)
+                        } else {
+                            model.selectedPromptIDs.formUnion(snapshot.visibleItemIDs)
+                        }
+                    }
+                    .buttonStyle(RuneChipButtonStyle(height: 30, horizontalPadding: 10))
+                }
+
+                Button("Done") {
+                    model.clearPromptSelection()
+                }
+                .buttonStyle(RuneChipButtonStyle(isSelected: true, height: 30, horizontalPadding: 11))
+            } else if !snapshot.items.isEmpty && activeMountedVault == nil {
+                Button {
+                    model.selectedPromptIDs.removeAll()
+                    model.isSelectingPrompts = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "checkmark.circle")
+                            .font(.system(size: 12, weight: .medium))
+                        Text("Select")
+                    }
+                }
+                .buttonStyle(RuneChipButtonStyle(height: 30, horizontalPadding: 11))
+                .help("Select multiple prompts to move, tag, export, or delete")
+            }
+        }
+    }
+
+    private var tagSuggestionChips: some View {
+        RuneFlowLayout(horizontalSpacing: 4, verticalSpacing: 4) {
+            ForEach(snapshot.tagSuggestions) { tag in
+                Button {
+                    model.searchQuery = PromptSearchQuery(model.searchQuery).completing(with: tag.name)
+                    isSearchFocused = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Text("#\(tag.name)")
+                        Text("\(tag.count)")
+                            .font(RuneType.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(RuneColors.ink4)
+                    }
+                }
+                .buttonStyle(RuneChipButtonStyle(height: 28, horizontalPadding: 10))
+                .help("\(tag.count) \(tag.count == 1 ? "prompt" : "prompts") tagged #\(tag.name)")
+            }
+        }
+        .padding(.horizontal, -4)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Tags")
+    }
+
+    private var quickCopies: some View {
+        HStack(spacing: 2) {
+            ForEach(model.pinnedPrompts.prefix(3)) { prompt in
+                Button {
+                    onCopyPrompt(prompt)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: copiedID == prompt.id ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(copiedID == prompt.id ? RuneColors.statusOn : RuneColors.ink4)
+                            .frame(width: 14)
+                        Text(prompt.title)
+                    }
+                }
+                .buttonStyle(RuneChipButtonStyle(horizontalPadding: 10))
+                .help("Copy, or fill in what is required")
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, -4)
+    }
 
     private func consumePendingSearchFocus() {
         guard model.pendingSearchFocus else { return }
         model.pendingSearchFocus = false
         isSearchFocused = true
+    }
+}
+
+private struct PromptsLibraryFooterView<EmptyContent: View>: View {
+    let isEmpty: Bool
+    let query: String
+    let teamSkills: [TeamSkillCandidate]
+    @ViewBuilder let emptyContent: () -> EmptyContent
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if isEmpty {
+                emptyContent()
+            }
+            if query.isEmpty, !teamSkills.isEmpty {
+                TeamSkillsSectionView(candidates: teamSkills)
+                    .padding(.top, 28)
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -1013,82 +1041,55 @@ private struct BatchNewFolderSheet: View {
     }
 }
 
-// MARK: - Row
+// MARK: - Pooled Prompt Row (Zero Regex, Zero Date Formatting, Zero Per-Row Hover/Menu)
 
-private struct PromptRow: View {
-    let prompt: PromptItem
-    let showsFolder: Bool
-    let isCopied: Bool
-    let isSelecting: Bool
-    let isSelected: Bool
-    let sortOrder: PromptSortOrder
-    let usageRecord: PromptUsageRecord?
-    let displayDate: Date
-    let mountedVault: MountedVault?
-    let mountedSyncState: VaultSyncState?
+private struct PromptRow: View, Equatable {
+    let state: PromptRowRenderState
     let onPrimaryAction: () -> Void
     let onCopy: () -> Void
     let onTogglePin: () -> Void
 
-    @State private var isHovered = false
-
-    private var showsUsageBadge: Bool {
-        (sortOrder == .mostUsed || sortOrder == .recentlyUsed) && (usageRecord?.useCount ?? 0) > 0
-    }
-
-    private var sources: [PromptSource] {
-        prompt.sources
-    }
-
-    private var meta: String {
-        let count = prompt.variables.count
-        var parts: [String] = []
-        if let byline = PromptAttribution.byline(for: sources) {
-            parts.append(byline)
-        }
-        if showsFolder && !prompt.folder.isEmpty {
-            parts.append(prompt.folder)
-        }
-        if count > 0 {
-            parts.append("\(count) \(count == 1 ? "variable" : "variables")")
-        }
-        if showsUsageBadge, let uses = usageRecord?.useCount {
-            parts.append("Used \(uses)×")
-        }
-        return parts.isEmpty ? "No variables" : parts.joined(separator: " · ")
+    nonisolated static func == (lhs: PromptRow, rhs: PromptRow) -> Bool {
+        lhs.state == rhs.state
     }
 
     var body: some View {
-        let showsActions = !isSelecting && (isHovered || isCopied)
+        let data = state.data
+        let showsActions = !state.isSelecting && (state.isHovered || state.isCopied)
 
         HStack(spacing: 10) {
             Button(action: onPrimaryAction) {
                 HStack(spacing: 14) {
-                    if isSelecting {
-                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    if state.isSelecting {
+                        Image(systemName: state.isSelected ? "checkmark.circle.fill" : "circle")
                             .font(.system(size: 18, weight: .medium))
-                            .foregroundStyle(isSelected ? RuneColors.ink : RuneColors.ink4)
+                            .foregroundStyle(state.isSelected ? RuneColors.ink : RuneColors.ink4)
                             .frame(width: 22)
                             .accessibilityHidden(true)
                     }
 
-                    PromptAvatar(sources: sources, title: prompt.title)
+                    PromptAvatar(
+                        monogram: data.monogram,
+                        avatarURLs: data.avatarURLs,
+                        showsSourceAvatars: state.showsSourceAvatars
+                    )
+                    .equatable()
 
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 7) {
-                            Text(prompt.title)
+                            Text(data.title)
                                 .font(RuneType.rowTitle)
                                 .foregroundStyle(RuneColors.ink)
                                 .lineLimit(1)
-                            if let mountedVault {
+                            if let mountedVault = data.mountedVault {
                                 VaultBadgeView(
                                     vault: mountedVault,
-                                    syncState: mountedSyncState,
+                                    syncState: data.mountedSyncState,
                                     compact: true
                                 )
                             }
                         }
-                        Text(meta)
+                        Text(data.meta)
                             .font(RuneType.rowMeta)
                             .monospacedDigit()
                             .foregroundStyle(RuneColors.ink3)
@@ -1098,13 +1099,13 @@ private struct PromptRow: View {
 
                     if !showsActions {
                         HStack(spacing: 8) {
-                            if prompt.isFavorite {
+                            if data.isFavorite {
                                 Image(systemName: "star.fill")
                                     .font(.system(size: 10.5))
                                     .foregroundStyle(RuneColors.ink4)
                                     .accessibilityHidden(true)
                             }
-                            Text(RuneDates.timeLabel(for: displayDate))
+                            Text(data.timeLabel)
                                 .font(RuneType.rowMeta)
                                 .monospacedDigit()
                                 .foregroundStyle(RuneColors.ink3)
@@ -1115,32 +1116,32 @@ private struct PromptRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(prompt.title), \(meta)")
-            .accessibilityAddTraits(isSelecting && isSelected ? .isSelected : [])
+            .accessibilityLabel("\(data.title), \(data.meta)")
+            .accessibilityAddTraits(state.isSelecting && state.isSelected ? .isSelected : [])
             .accessibilityAction(named: "Copy", onCopy)
-            .accessibilityAction(named: prompt.isFavorite ? "Unpin" : "Pin", onTogglePin)
+            .accessibilityAction(named: data.isFavorite ? "Unpin" : "Pin", onTogglePin)
 
             if showsActions {
                 HStack(spacing: 4) {
-                    if !prompt.isReadOnly {
+                    if !data.isReadOnly {
                         Button(action: onTogglePin) {
-                            Image(systemName: prompt.isFavorite ? "star.fill" : "star")
+                            Image(systemName: data.isFavorite ? "star.fill" : "star")
                                 .font(.system(size: 13.5, weight: .medium))
                         }
-                        .buttonStyle(RuneGhostIconButtonStyle(size: 30, isActive: prompt.isFavorite))
-                        .help(prompt.isFavorite ? "Unpin" : "Pin")
-                        .accessibilityLabel(prompt.isFavorite ? "Unpin prompt" : "Pin prompt")
+                        .buttonStyle(RuneGhostIconButtonStyle(size: 30, isActive: data.isFavorite))
+                        .help(data.isFavorite ? "Unpin" : "Pin")
+                        .accessibilityLabel(data.isFavorite ? "Unpin prompt" : "Pin prompt")
                     }
 
                     Button(action: onCopy) {
                         HStack(spacing: 6) {
-                            Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
+                            Image(systemName: state.isCopied ? "checkmark" : "doc.on.doc")
                                 .font(.system(size: 11.5, weight: .medium))
-                            Text(isCopied ? "Copied" : "Copy")
+                            Text(state.isCopied ? "Copied" : "Copy")
                         }
                         .frame(minWidth: 52)
                     }
-                    .buttonStyle(CopyPillStyle(isCopied: isCopied))
+                    .buttonStyle(CopyPillStyle(isCopied: state.isCopied))
                     .help("Copy, or fill in what is required")
                 }
             }
@@ -1150,13 +1151,26 @@ private struct PromptRow: View {
         .background(
             RoundedRectangle(cornerRadius: RuneMetrics.rowRadius, style: .continuous)
                 .fill(
-                    isSelecting && isSelected
+                    state.isSelecting && state.isSelected
                         ? RuneColors.active
-                        : (isHovered ? RuneColors.wash : .clear)
+                        : (state.isHovered ? RuneColors.wash : .clear)
                 )
         )
         .contentShape(RoundedRectangle(cornerRadius: RuneMetrics.rowRadius, style: .continuous))
-        .onHover { isHovered = $0 }
+        .draggable(data.id) {
+            HStack(spacing: 8) {
+                Image(systemName: state.dragCount > 1 ? "doc.on.doc" : "doc.text")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(RuneColors.ink3)
+                Text(state.dragCount > 1 ? "\(state.dragCount) prompts" : data.title)
+                    .font(RuneType.control)
+                    .foregroundStyle(RuneColors.ink)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .runeRaised(Capsule(style: .continuous))
+        }
     }
 }
 

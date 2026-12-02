@@ -25,18 +25,7 @@ public struct DestinationStore: Sendable {
         }
         let data = try Data(contentsOf: fileURL)
         if data.isEmpty { return DestinationStorePayload() }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .custom { decoder in
-            let container = try decoder.singleValueContainer()
-            let raw = try container.decode(String.self)
-            let fractional = ISO8601DateFormatter()
-            fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            if let date = fractional.date(from: raw) { return date }
-            let standard = ISO8601DateFormatter()
-            standard.formatOptions = [.withInternetDateTime]
-            if let date = standard.date(from: raw) { return date }
-            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid ISO8601 date: \(raw)")
-        }
+        let decoder = RuneDateCoding.makeISO8601Decoder()
         return try decoder.decode(DestinationStorePayload.self, from: data)
     }
 

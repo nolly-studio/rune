@@ -147,6 +147,8 @@ struct InlineErrorBanner: View {
 struct RuneMiniSwitch: View {
     let isOn: Bool
 
+    private static let offKnobColor = RuneColors.adaptive(light: .white, dark: NSColor(white: 0.78, alpha: 1))
+
     var body: some View {
         ZStack(alignment: isOn ? .trailing : .leading) {
             RoundedRectangle(cornerRadius: 9, style: .circular)
@@ -154,7 +156,7 @@ struct RuneMiniSwitch: View {
                 .frame(width: 30, height: 17)
 
             Circle()
-                .fill(isOn ? RuneColors.primaryActionFg : RuneColors.adaptive(light: .white, dark: NSColor(white: 0.78, alpha: 1)))
+                .fill(isOn ? RuneColors.primaryActionFg : Self.offKnobColor)
                 .shadow(color: .black.opacity(0.14), radius: 1, x: 0, y: 0.5)
                 .frame(width: 13, height: 13)
                 .padding(2)

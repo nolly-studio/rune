@@ -10,7 +10,22 @@ extension AppModel {
     }
 
     func refreshSkillAudit() {
+        skillAuditTask?.cancel()
         skillAuditReport = SkillHealthAuditor.audit(skills: skills, skillStore: skillStore)
+    }
+
+    /// Runs the static skill audit + broken-symlink scan off `@MainActor` so startup and edits stay instant.
+    func refreshSkillAuditAsync() {
+        skillAuditTask?.cancel()
+        let currentSkills = skills
+        let store = skillStore
+        skillAuditTask = Task { @MainActor [weak self] in
+            let report = await Task.detached(priority: .utility) {
+                SkillHealthAuditor.audit(skills: currentSkills, skillStore: store)
+            }.value
+            guard !Task.isCancelled, let self else { return }
+            self.skillAuditReport = report
+        }
     }
 
     func skill(forAuditID id: String) -> Skill? {

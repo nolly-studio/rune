@@ -168,6 +168,7 @@ public struct MultiVaultPromptLoader: Sendable {
     public func loadTeamSkills(
         from vault: MountedVault,
         installedSkillStore: SkillStore = SkillStore(),
+        installedSkills preloadedInstalledSkills: [Skill]? = nil,
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
     ) -> [TeamSkillCandidate] {
         guard vault.includeTeamSkills else { return [] }
@@ -189,7 +190,7 @@ public struct MultiVaultPromptLoader: Sendable {
             return []
         }
 
-        let installedSkills = (try? installedSkillStore.loadSkills()) ?? []
+        let installedSkills = preloadedInstalledSkills ?? ((try? installedSkillStore.loadSkills()) ?? [])
         let installedFolderSlugs = Set(installedSkills.map { $0.folderName.lowercased() })
         let installedNames = Set(installedSkills.map { $0.name.lowercased() })
 
@@ -268,12 +269,14 @@ public struct MultiVaultPromptLoader: Sendable {
         installedSkillStore: SkillStore = SkillStore(),
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
     ) -> [TeamSkillCandidate] {
+        let preloadedSkills = (try? installedSkillStore.loadSkills()) ?? []
         var all: [TeamSkillCandidate] = []
         for vault in vaults where vault.isEnabled && vault.includeTeamSkills {
             all.append(
                 contentsOf: loadTeamSkills(
                     from: vault,
                     installedSkillStore: installedSkillStore,
+                    installedSkills: preloadedSkills,
                     homeDirectory: homeDirectory
                 )
             )

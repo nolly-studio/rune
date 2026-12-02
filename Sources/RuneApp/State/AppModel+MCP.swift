@@ -8,24 +8,53 @@ extension AppModel {
     }
 
     var mcpStats: MCPStats {
-        MCPStats.compute(from: mcpServers)
+        let rev = mcpRevision
+        if let cached = derivedCache.mcpStats, cached.rev == rev {
+            return cached.value
+        }
+        let stats = MCPStats.compute(from: mcpServers)
+        derivedCache.mcpStats = (rev, stats)
+        return stats
     }
 
     var activeMCPStats: MCPStats {
-        if let harness = selectedMCPHarnessFilter {
-            return MCPStats.compute(from: mcpServers, in: harness)
+        let rev = mcpRevision
+        let harness = selectedMCPHarnessFilter
+        if let cached = derivedCache.activeMCPStats, cached.rev == rev, cached.harness == harness {
+            return cached.value
         }
-        return MCPStats.compute(from: mcpServers)
+        let stats: MCPStats
+        if let harness {
+            stats = MCPStats.compute(from: mcpServers, in: harness)
+        } else {
+            stats = mcpStats
+        }
+        derivedCache.activeMCPStats = (rev, harness, stats)
+        return stats
     }
 
     var enabledMCPServerCount: Int {
-        mcpServers.filter(\.isEnabledAnywhere).count
+        let rev = mcpRevision
+        if let cached = derivedCache.enabledMCPCount, cached.rev == rev {
+            return cached.value
+        }
+        let count = mcpServers.filter(\.isEnabledAnywhere).count
+        derivedCache.enabledMCPCount = (rev, count)
+        return count
     }
 
     var filteredMCPServers: [MCPServerRecord] {
+        let key = AppModelDerivedCache.FilteredMCPKey(
+            mcpRev: mcpRevision,
+            query: searchQuery,
+            harnessFilter: selectedMCPHarnessFilter
+        )
+        if let cached = derivedCache.filteredMCPServers, cached.key == key {
+            return cached.value
+        }
         let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
-        return mcpServers.filter { server in
+        let result = mcpServers.filter { server in
             if let harness = selectedMCPHarnessFilter {
                 guard server.state(in: harness) != .notConfigured else {
                     return false
@@ -42,6 +71,8 @@ extension AppModel {
             }
             return false
         }
+        derivedCache.filteredMCPServers = (key, result)
+        return result
     }
 
     /// Harnesses whose configuration directory or config file already exists on this Mac.

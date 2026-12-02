@@ -311,45 +311,330 @@ struct StyledMarkdownEditor: NSViewRepresentable {
     }
 
     @MainActor
+    private enum Styles {
+        static let proseBaseFont: NSFont = .systemFont(ofSize: 15.5, weight: .regular)
+        static let monoBaseFont: NSFont = .monospacedSystemFont(ofSize: 14, weight: .regular)
+        static let codeFont: NSFont = .monospacedSystemFont(ofSize: 14, weight: .regular)
+        static let variableFont: NSFont = .monospacedSystemFont(ofSize: 14, weight: .medium)
+        static let yamlFont: NSFont = .monospacedSystemFont(ofSize: 13, weight: .regular)
+        static let yamlKeyFont: NSFont = .monospacedSystemFont(ofSize: 13, weight: .semibold)
+        static let proseBoldFont: NSFont = .systemFont(ofSize: 15.5, weight: .semibold)
+        static let monoBoldFont: NSFont = .monospacedSystemFont(ofSize: 14, weight: .semibold)
+        static let proseItalicFont: NSFont = NSFontManager.shared.convert(
+            NSFont.systemFont(ofSize: 15.5, weight: .regular),
+            toHaveTrait: .italicFontMask
+        )
+
+        static let proseHeadingFonts: [NSFont] = [
+            .systemFont(ofSize: 22, weight: .semibold),
+            .systemFont(ofSize: 18, weight: .semibold),
+            .systemFont(ofSize: 16, weight: .semibold),
+            .systemFont(ofSize: 15.5, weight: .semibold),
+            .systemFont(ofSize: 15.5, weight: .semibold),
+            .systemFont(ofSize: 15.5, weight: .semibold),
+        ]
+
+        static let proseHeadingItalicFonts: [NSFont] = proseHeadingFonts.map {
+            NSFontManager.shared.convert($0, toHaveTrait: .italicFontMask)
+        }
+
+        static let monoHeadingFonts: [NSFont] = [
+            .monospacedSystemFont(ofSize: 17, weight: .semibold),
+            .monospacedSystemFont(ofSize: 15.5, weight: .semibold),
+            .monospacedSystemFont(ofSize: 14, weight: .semibold),
+            .monospacedSystemFont(ofSize: 14, weight: .semibold),
+            .monospacedSystemFont(ofSize: 14, weight: .semibold),
+            .monospacedSystemFont(ofSize: 14, weight: .semibold),
+        ]
+
+        static let proseBodyParagraph: NSParagraphStyle = makeParagraph(lineSpacing: 7.5, paragraphSpacing: 2)
+        static let monoBodyParagraph: NSParagraphStyle = makeParagraph(lineSpacing: 6, paragraphSpacing: 1)
+        static let yamlParagraph: NSParagraphStyle = makeParagraph(lineSpacing: 4.5)
+        static let codeParagraph: NSParagraphStyle = makeParagraph(lineSpacing: 4.5, firstLineHeadIndent: 10, headIndent: 10)
+        static let quoteParagraph: NSParagraphStyle = makeParagraph(lineSpacing: 6, firstLineHeadIndent: 12, headIndent: 12)
+        static let headingFirstParagraph: NSParagraphStyle = makeParagraph(lineSpacing: 4, paragraphSpacing: 3, paragraphSpacingBefore: 6)
+        static let headingMajorParagraph: NSParagraphStyle = makeParagraph(lineSpacing: 4, paragraphSpacing: 3, paragraphSpacingBefore: 14)
+        static let headingMinorParagraph: NSParagraphStyle = makeParagraph(lineSpacing: 4, paragraphSpacing: 3, paragraphSpacingBefore: 9)
+
+        private static var listParagraphCache: [Int: NSParagraphStyle] = [:]
+
+        static func listParagraph(indentSpaces: Int) -> NSParagraphStyle {
+            if let cached = listParagraphCache[indentSpaces] {
+                return cached
+            }
+            let style = makeParagraph(
+                lineSpacing: 7,
+                paragraphSpacing: 2,
+                firstLineHeadIndent: CGFloat(indentSpaces) * 4,
+                headIndent: CGFloat(indentSpaces) * 4 + 16
+            )
+            if listParagraphCache.count < 32 {
+                listParagraphCache[indentSpaces] = style
+            }
+            return style
+        }
+
+        private static func makeParagraph(
+            lineSpacing: CGFloat,
+            paragraphSpacing: CGFloat = 0,
+            paragraphSpacingBefore: CGFloat = 0,
+            firstLineHeadIndent: CGFloat = 0,
+            headIndent: CGFloat = 0
+        ) -> NSParagraphStyle {
+            let p = NSMutableParagraphStyle()
+            p.lineSpacing = lineSpacing
+            p.paragraphSpacing = paragraphSpacing
+            p.paragraphSpacingBefore = paragraphSpacingBefore
+            p.firstLineHeadIndent = firstLineHeadIndent
+            p.headIndent = headIndent
+            return p.copy() as! NSParagraphStyle
+        }
+    }
+
+    @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
+        private static let largeDocumentThreshold = 4_000
+
         var parent: StyledMarkdownEditor
         weak var textView: MarkdownNSTextView?
         private var isApplyingHighlight = false
+        private nonisolated(unsafe) var deferredHighlightTask: Task<Void, Never>?
+        private var lastFrontmatterEndLocation = 0
+        private var lastCodeFenceRanges: [NSRange] = []
+        private var lastDocumentLength = 0
 
         init(_ parent: StyledMarkdownEditor) {
             self.parent = parent
+        }
+
+        deinit {
+            deferredHighlightTask?.cancel()
         }
 
         func textDidChange(_ notification: Notification) {
             guard let tv = textView, !isApplyingHighlight else { return }
             // Never strip IME marked text attributes or commit half-composed CJK/dead-key characters.
             guard !tv.hasMarkedText() else { return }
-            parent.text = tv.string
-            applyHighlighting(to: tv)
+            let currentText = tv.string
+            parent.text = currentText
+
+            let ns = currentText as NSString
+            let length = ns.length
+            let delta = abs(length - lastDocumentLength)
+            lastDocumentLength = length
+
+            if length <= Self.largeDocumentThreshold {
+                applyHighlighting(to: tv)
+            } else {
+                handleLargeDocumentEdit(in: tv, nsString: ns, lengthDelta: delta)
+            }
             tv.needsDisplay = true
         }
 
+        private func handleLargeDocumentEdit(in textView: NSTextView, nsString: NSString, lengthDelta: Int) {
+            let selected = textView.selectedRange()
+            let safeLoc = min(max(0, selected.location), nsString.length)
+            let lineRange = nsString.lineRange(for: NSRange(location: safeLoc, length: 0))
+
+            let touchesFrontmatter = lastFrontmatterEndLocation > 0 && lineRange.location < lastFrontmatterEndLocation
+            let touchesCodeFence = Self.intersects(lineRange, anyIn: lastCodeFenceRanges)
+            let editedLine = lineRange.length > 0 ? nsString.substring(with: lineRange) : ""
+            let mayAffectBlockState = touchesFrontmatter
+                || touchesCodeFence
+                || lengthDelta > 16
+                || editedLine.contains("```")
+                || editedLine.contains("~~~")
+                || (parent.highlightFrontmatter && (editedLine.contains("---") || editedLine.contains("...")))
+
+            if !mayAffectBlockState && lineRange.length > 0 {
+                applyLocalLineHighlight(to: textView, lineRange: lineRange, line: editedLine)
+            }
+
+            deferredHighlightTask?.cancel()
+            deferredHighlightTask = Task { @MainActor [weak self, weak textView] in
+                try? await Task.sleep(for: .milliseconds(80))
+                guard !Task.isCancelled, let self, let textView, !textView.hasMarkedText() else { return }
+                self.applyHighlighting(to: textView)
+            }
+        }
+
+        /// Fast single-line restyle for smooth 60fps typing in very large documents before the debounced full pass settles.
+        private func applyLocalLineHighlight(to textView: NSTextView, lineRange: NSRange, line: String) {
+            guard let storage = textView.textStorage else { return }
+            let storageLen = (storage.string as NSString).length
+            guard lineRange.location >= 0, NSMaxRange(lineRange) <= storageLen else { return }
+
+            isApplyingHighlight = true
+            defer { isApplyingHighlight = false }
+
+            let isMono = parent.isMonospace
+            let baseFont = isMono ? Styles.monoBaseFont : Styles.proseBaseFont
+            let bodyParagraph = isMono ? Styles.monoBodyParagraph : Styles.proseBodyParagraph
+            let primaryColor = NSColor(RuneColors.inkPrimary)
+            let secondaryColor = NSColor(RuneColors.inkSecondary)
+            let mutedColor = NSColor(RuneColors.inkTertiary)
+            let faintMarkerColor = mutedColor.withAlphaComponent(0.65)
+            let chipBg = NSColor(RuneColors.whisperSurface)
+
+            let selected = textView.selectedRanges
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            storage.beginEditing()
+            storage.setAttributes([
+                .font: baseFont,
+                .foregroundColor: primaryColor.withAlphaComponent(0.92),
+                .paragraphStyle: bodyParagraph,
+            ], range: lineRange)
+
+            var isHeading = false
+            var headingLevel = 0
+
+            if trimmed.hasPrefix("#") {
+                let hashes = trimmed.prefix(while: { $0 == "#" }).count
+                if hashes >= 1 && hashes <= 6 && trimmed.dropFirst(hashes).first == " " {
+                    isHeading = true
+                    headingLevel = hashes
+                    let headingFont = isMono ? Styles.monoHeadingFonts[hashes - 1] : Styles.proseHeadingFonts[hashes - 1]
+                    let kern: CGFloat = isMono ? -0.15 : (hashes == 1 ? -0.45 : (hashes == 2 ? -0.25 : -0.1))
+                    let headingPara: NSParagraphStyle
+                    if lineRange.location == lastFrontmatterEndLocation {
+                        headingPara = Styles.headingFirstParagraph
+                    } else {
+                        headingPara = hashes <= 2 ? Styles.headingMajorParagraph : Styles.headingMinorParagraph
+                    }
+                    storage.addAttributes([
+                        .font: headingFont,
+                        .foregroundColor: primaryColor,
+                        .paragraphStyle: headingPara,
+                        .kern: kern,
+                    ], range: lineRange)
+                    let leadingSpaces = line.prefix(while: { $0 == " " }).count
+                    let markerLen = min(lineRange.length, leadingSpaces + hashes + 1)
+                    storage.addAttribute(
+                        .foregroundColor,
+                        value: faintMarkerColor,
+                        range: NSRange(location: lineRange.location, length: markerLen)
+                    )
+                }
+            } else if trimmed.hasPrefix(">") {
+                storage.addAttributes([
+                    .foregroundColor: secondaryColor,
+                    .paragraphStyle: Styles.quoteParagraph,
+                ], range: lineRange)
+                if let gtOffset = line.firstIndex(of: ">") {
+                    let dist = line.distance(from: line.startIndex, to: gtOffset)
+                    storage.addAttribute(
+                        .foregroundColor,
+                        value: faintMarkerColor,
+                        range: NSRange(location: lineRange.location + dist, length: 1)
+                    )
+                }
+            } else if trimmed == "---" || trimmed == "***" || trimmed == "___" {
+                storage.addAttribute(.foregroundColor, value: faintMarkerColor, range: lineRange)
+            } else if let match = Patterns.listMarker.firstMatch(in: line, range: NSRange(location: 0, length: (line as NSString).length)) {
+                let absRange = NSRange(location: lineRange.location + match.range.location, length: match.range.length)
+                storage.addAttribute(.foregroundColor, value: mutedColor, range: absRange)
+                if !isMono {
+                    let indentSpaces = match.range(at: 1).length
+                    storage.addAttribute(.paragraphStyle, value: Styles.listParagraph(indentSpaces: indentSpaces), range: lineRange)
+                }
+            }
+
+            let raw = storage.string
+            let lineUTF8 = line.utf8
+            if lineUTF8.contains(42) { // '*'
+                let boldFont = isMono ? Styles.monoBoldFont : Styles.proseBoldFont
+                for match in Patterns.bold.matches(in: raw, range: lineRange) {
+                    if !isHeading {
+                        storage.addAttribute(.font, value: boldFont, range: match.range(at: 1))
+                    }
+                    storage.addAttribute(.foregroundColor, value: primaryColor, range: match.range(at: 1))
+                    storage.addAttribute(.foregroundColor, value: faintMarkerColor, range: NSRange(location: match.range.location, length: 2))
+                    storage.addAttribute(.foregroundColor, value: faintMarkerColor, range: NSRange(location: NSMaxRange(match.range) - 2, length: 2))
+                }
+                if !isMono {
+                    let italicFont = isHeading ? Styles.proseHeadingItalicFonts[headingLevel - 1] : Styles.proseItalicFont
+                    for match in Patterns.italic.matches(in: raw, range: lineRange) {
+                        storage.addAttribute(.font, value: italicFont, range: match.range(at: 1))
+                        storage.addAttribute(.foregroundColor, value: faintMarkerColor, range: NSRange(location: match.range.location, length: 1))
+                        storage.addAttribute(.foregroundColor, value: faintMarkerColor, range: NSRange(location: NSMaxRange(match.range) - 1, length: 1))
+                    }
+                }
+            }
+            if lineUTF8.contains(91) && lineUTF8.contains(40) { // '[' and '('
+                let underlineColor = mutedColor.withAlphaComponent(0.45)
+                for match in Patterns.link.matches(in: raw, range: lineRange) {
+                    storage.addAttributes([
+                        .underlineStyle: NSUnderlineStyle.single.rawValue,
+                        .underlineColor: underlineColor,
+                        .foregroundColor: primaryColor,
+                    ], range: match.range(at: 1))
+                    storage.addAttribute(.foregroundColor, value: faintMarkerColor, range: NSRange(location: match.range.location, length: 1))
+                    let urlWrapperStart = NSMaxRange(match.range(at: 1))
+                    let urlWrapperLen = NSMaxRange(match.range) - urlWrapperStart
+                    storage.addAttribute(.foregroundColor, value: faintMarkerColor, range: NSRange(location: urlWrapperStart, length: urlWrapperLen))
+                }
+            }
+            if lineUTF8.contains(96) { // '`'
+                for match in Patterns.inlineCode.matches(in: raw, range: lineRange) {
+                    storage.removeAttribute(.underlineStyle, range: match.range)
+                    storage.removeAttribute(.underlineColor, range: match.range)
+                    storage.addAttributes([
+                        .font: Styles.codeFont,
+                        .backgroundColor: chipBg,
+                        .foregroundColor: primaryColor,
+                    ], range: match.range)
+                }
+            }
+            if lineUTF8.contains(123) { // '{'
+                for match in Patterns.variable.matches(in: raw, range: lineRange) {
+                    storage.addAttributes([
+                        .font: Styles.variableFont,
+                        .backgroundColor: chipBg,
+                        .foregroundColor: primaryColor,
+                    ], range: match.range)
+                }
+            }
+
+            storage.endEditing()
+            textView.selectedRanges = selected
+        }
+
+        private static func intersects(_ range: NSRange, anyIn sortedRanges: [NSRange]) -> Bool {
+            guard !sortedRanges.isEmpty, range.length > 0 else { return false }
+            let targetStart = range.location
+            let targetEnd = NSMaxRange(range)
+            var lo = 0
+            var hi = sortedRanges.count
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2
+                if NSMaxRange(sortedRanges[mid]) <= targetStart {
+                    lo = mid + 1
+                } else {
+                    hi = mid
+                }
+            }
+            guard lo < sortedRanges.count else { return false }
+            return sortedRanges[lo].location < targetEnd
+        }
+
         func applyHighlighting(to textView: NSTextView) {
+            deferredHighlightTask?.cancel()
+            deferredHighlightTask = nil
+
             guard let storage = textView.textStorage else { return }
             isApplyingHighlight = true
             defer { isApplyingHighlight = false }
 
             let raw = storage.string
             let nsString = raw as NSString
+            lastDocumentLength = nsString.length
             let fullRange = NSRange(location: 0, length: nsString.length)
             let selected = textView.selectedRanges
 
             let isMono = parent.isMonospace
-            let baseFont: NSFont = isMono
-                ? .monospacedSystemFont(ofSize: 14, weight: .regular)
-                : .systemFont(ofSize: 15.5, weight: .regular)
-            let codeFont = NSFont.monospacedSystemFont(ofSize: 14, weight: .regular)
-            let yamlFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
-            let yamlKeyFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .semibold)
-
-            let bodyParagraph = NSMutableParagraphStyle()
-            bodyParagraph.lineSpacing = isMono ? 6 : 7.5
-            bodyParagraph.paragraphSpacing = isMono ? 1 : 2
+            let baseFont = isMono ? Styles.monoBaseFont : Styles.proseBaseFont
+            let bodyParagraph = isMono ? Styles.monoBodyParagraph : Styles.proseBodyParagraph
 
             let primaryColor = NSColor(RuneColors.inkPrimary)
             let secondaryColor = NSColor(RuneColors.inkSecondary)
@@ -380,19 +665,6 @@ struct StyledMarkdownEditor: NSViewRepresentable {
                 }
             }
 
-            let yamlParagraph = NSMutableParagraphStyle()
-            yamlParagraph.lineSpacing = 4.5
-
-            let codeParagraph = NSMutableParagraphStyle()
-            codeParagraph.lineSpacing = 4.5
-            codeParagraph.firstLineHeadIndent = 10
-            codeParagraph.headIndent = 10
-
-            let quoteParagraph = NSMutableParagraphStyle()
-            quoteParagraph.lineSpacing = 6
-            quoteParagraph.firstLineHeadIndent = 12
-            quoteParagraph.headIndent = 12
-
             var lineStart = 0
             var inCodeFence = false
             var codeFenceRanges: [NSRange] = []
@@ -407,21 +679,21 @@ struct StyledMarkdownEditor: NSViewRepresentable {
                 if frontmatterEndLocation > 0 && lineStart < frontmatterEndLocation {
                     if trimmed == "---" || trimmed == "..." {
                         storage.addAttributes([
-                            .font: yamlFont,
+                            .font: Styles.yamlFont,
                             .foregroundColor: faintMarkerColor,
-                            .paragraphStyle: yamlParagraph,
+                            .paragraphStyle: Styles.yamlParagraph,
                         ], range: lineRange)
                     } else {
                         storage.addAttributes([
-                            .font: yamlFont,
+                            .font: Styles.yamlFont,
                             .foregroundColor: secondaryColor,
-                            .paragraphStyle: yamlParagraph,
+                            .paragraphStyle: Styles.yamlParagraph,
                         ], range: lineRange)
                         if let match = Patterns.yamlKey.firstMatch(in: line, range: NSRange(location: 0, length: (line as NSString).length)) {
                             let keyRange = NSRange(location: lineRange.location + match.range(at: 1).location, length: match.range(at: 1).length)
                             let colonRange = NSRange(location: lineRange.location + match.range(at: 2).location, length: match.range(at: 2).length)
                             storage.addAttributes([
-                                .font: yamlKeyFont,
+                                .font: Styles.yamlKeyFont,
                                 .foregroundColor: primaryColor,
                             ], range: keyRange)
                             storage.addAttribute(.foregroundColor, value: faintMarkerColor, range: colonRange)
@@ -436,10 +708,10 @@ struct StyledMarkdownEditor: NSViewRepresentable {
                     inCodeFence.toggle()
                     codeFenceRanges.append(lineRange)
                     storage.addAttributes([
-                        .font: codeFont,
+                        .font: Styles.codeFont,
                         .foregroundColor: faintMarkerColor,
                         .backgroundColor: codeBlockBg,
-                        .paragraphStyle: codeParagraph,
+                        .paragraphStyle: Styles.codeParagraph,
                     ], range: lineRange)
                     lineStart = NSMaxRange(lineRange)
                     continue
@@ -448,10 +720,10 @@ struct StyledMarkdownEditor: NSViewRepresentable {
                 if inCodeFence {
                     codeFenceRanges.append(lineRange)
                     storage.addAttributes([
-                        .font: codeFont,
+                        .font: Styles.codeFont,
                         .foregroundColor: primaryColor.withAlphaComponent(0.86),
                         .backgroundColor: codeBlockBg,
-                        .paragraphStyle: codeParagraph,
+                        .paragraphStyle: Styles.codeParagraph,
                     ], range: lineRange)
                     lineStart = NSMaxRange(lineRange)
                     continue
@@ -462,22 +734,16 @@ struct StyledMarkdownEditor: NSViewRepresentable {
                     let hashes = trimmed.prefix(while: { $0 == "#" }).count
                     if hashes >= 1 && hashes <= 6 && trimmed.dropFirst(hashes).first == " " {
                         headingRanges.append(lineRange)
-                        let headingFont: NSFont
-                        let kern: CGFloat
-                        if isMono {
-                            let size: CGFloat = hashes == 1 ? 17 : (hashes == 2 ? 15.5 : 14)
-                            headingFont = .monospacedSystemFont(ofSize: size, weight: .semibold)
-                            kern = -0.15
+                        let headingFont = isMono ? Styles.monoHeadingFonts[hashes - 1] : Styles.proseHeadingFonts[hashes - 1]
+                        let kern: CGFloat = isMono
+                            ? -0.15
+                            : (hashes == 1 ? -0.45 : (hashes == 2 ? -0.25 : -0.1))
+                        let headingPara: NSParagraphStyle
+                        if lineStart == frontmatterEndLocation {
+                            headingPara = Styles.headingFirstParagraph
                         } else {
-                            let size: CGFloat = hashes == 1 ? 22 : (hashes == 2 ? 18 : (hashes == 3 ? 16 : 15.5))
-                            headingFont = .systemFont(ofSize: size, weight: .semibold)
-                            kern = hashes == 1 ? -0.45 : (hashes == 2 ? -0.25 : -0.1)
+                            headingPara = hashes <= 2 ? Styles.headingMajorParagraph : Styles.headingMinorParagraph
                         }
-
-                        let headingPara = NSMutableParagraphStyle()
-                        headingPara.lineSpacing = 4
-                        headingPara.paragraphSpacingBefore = lineStart == frontmatterEndLocation ? 6 : (hashes <= 2 ? 14 : 9)
-                        headingPara.paragraphSpacing = 3
 
                         storage.addAttributes([
                             .font: headingFont,
@@ -502,7 +768,7 @@ struct StyledMarkdownEditor: NSViewRepresentable {
                 if trimmed.hasPrefix(">") {
                     storage.addAttributes([
                         .foregroundColor: secondaryColor,
-                        .paragraphStyle: quoteParagraph,
+                        .paragraphStyle: Styles.quoteParagraph,
                     ], range: lineRange)
                     if let gtOffset = line.firstIndex(of: ">") {
                         let dist = line.distance(from: line.startIndex, to: gtOffset)
@@ -529,17 +795,15 @@ struct StyledMarkdownEditor: NSViewRepresentable {
                     storage.addAttribute(.foregroundColor, value: mutedColor, range: absRange)
                     if !isMono {
                         let indentSpaces = match.range(at: 1).length
-                        let listPara = NSMutableParagraphStyle()
-                        listPara.lineSpacing = 7
-                        listPara.paragraphSpacing = 2
-                        listPara.firstLineHeadIndent = CGFloat(indentSpaces) * 4
-                        listPara.headIndent = CGFloat(indentSpaces) * 4 + 16
-                        storage.addAttribute(.paragraphStyle, value: listPara, range: lineRange)
+                        storage.addAttribute(.paragraphStyle, value: Styles.listParagraph(indentSpaces: indentSpaces), range: lineRange)
                     }
                 }
 
                 lineStart = NSMaxRange(lineRange)
             }
+
+            lastFrontmatterEndLocation = frontmatterEndLocation
+            lastCodeFenceRanges = codeFenceRanges
 
             // Body range for inline passes (skip YAML frontmatter, code fences, and preserve heading font sizes)
             let bodyRange = NSRange(
@@ -547,77 +811,95 @@ struct StyledMarkdownEditor: NSViewRepresentable {
                 length: max(0, nsString.length - frontmatterEndLocation)
             )
 
-            func intersects(_ range: NSRange, anyIn ranges: [NSRange]) -> Bool {
-                ranges.contains { NSIntersectionRange($0, range).length > 0 }
-            }
-
             if bodyRange.length > 0 {
-                // Inline bold `**text**`
-                let boldFont: NSFont = isMono
-                    ? .monospacedSystemFont(ofSize: 14, weight: .semibold)
-                    : .systemFont(ofSize: 15.5, weight: .semibold)
-                for match in Patterns.bold.matches(in: raw, range: bodyRange) {
-                    guard !intersects(match.range, anyIn: codeFenceRanges) else { continue }
-                    if !intersects(match.range, anyIn: headingRanges) {
-                        storage.addAttribute(.font, value: boldFont, range: match.range(at: 1))
+                // Single UTF-8 presence scan avoids running unused regex engines over plain-text prompts.
+                var hasAsterisk = false
+                var hasBracket = false
+                var hasParen = false
+                var hasBacktick = false
+                var hasBrace = false
+                for byte in raw.utf8 {
+                    switch byte {
+                    case 42: hasAsterisk = true  // '*'
+                    case 91: hasBracket = true   // '['
+                    case 40: hasParen = true     // '('
+                    case 96: hasBacktick = true  // '`'
+                    case 123: hasBrace = true    // '{'
+                    default: break
                     }
-                    storage.addAttribute(.foregroundColor, value: primaryColor, range: match.range(at: 1))
-                    storage.addAttribute(.foregroundColor, value: faintMarkerColor, range: NSRange(location: match.range.location, length: 2))
-                    storage.addAttribute(.foregroundColor, value: faintMarkerColor, range: NSRange(location: NSMaxRange(match.range) - 2, length: 2))
                 }
 
-                // Inline italic `*text*`
-                if !isMono {
-                    let italicFont = NSFontManager.shared.convert(baseFont, toHaveTrait: .italicFontMask)
-                    for match in Patterns.italic.matches(in: raw, range: bodyRange) {
-                        guard !intersects(match.range, anyIn: codeFenceRanges) else { continue }
-                        if intersects(match.range, anyIn: headingRanges) {
-                            if let existing = storage.attribute(.font, at: match.range(at: 1).location, effectiveRange: nil) as? NSFont {
-                                let headingItalic = NSFontManager.shared.convert(existing, toHaveTrait: .italicFontMask)
-                                storage.addAttribute(.font, value: headingItalic, range: match.range(at: 1))
-                            }
-                        } else {
-                            storage.addAttribute(.font, value: italicFont, range: match.range(at: 1))
+                // Inline bold `**text**` & italic `*text*`
+                if hasAsterisk {
+                    let boldFont = isMono ? Styles.monoBoldFont : Styles.proseBoldFont
+                    for match in Patterns.bold.matches(in: raw, range: bodyRange) {
+                        guard !Self.intersects(match.range, anyIn: codeFenceRanges) else { continue }
+                        if !Self.intersects(match.range, anyIn: headingRanges) {
+                            storage.addAttribute(.font, value: boldFont, range: match.range(at: 1))
                         }
-                        storage.addAttribute(.foregroundColor, value: faintMarkerColor, range: NSRange(location: match.range.location, length: 1))
-                        storage.addAttribute(.foregroundColor, value: faintMarkerColor, range: NSRange(location: NSMaxRange(match.range) - 1, length: 1))
+                        storage.addAttribute(.foregroundColor, value: primaryColor, range: match.range(at: 1))
+                        storage.addAttribute(.foregroundColor, value: faintMarkerColor, range: NSRange(location: match.range.location, length: 2))
+                        storage.addAttribute(.foregroundColor, value: faintMarkerColor, range: NSRange(location: NSMaxRange(match.range) - 2, length: 2))
+                    }
+
+                    if !isMono {
+                        for match in Patterns.italic.matches(in: raw, range: bodyRange) {
+                            guard !Self.intersects(match.range, anyIn: codeFenceRanges) else { continue }
+                            if Self.intersects(match.range, anyIn: headingRanges) {
+                                if let existing = storage.attribute(.font, at: match.range(at: 1).location, effectiveRange: nil) as? NSFont {
+                                    let headingItalic = NSFontManager.shared.convert(existing, toHaveTrait: .italicFontMask)
+                                    storage.addAttribute(.font, value: headingItalic, range: match.range(at: 1))
+                                }
+                            } else {
+                                storage.addAttribute(.font, value: Styles.proseItalicFont, range: match.range(at: 1))
+                            }
+                            storage.addAttribute(.foregroundColor, value: faintMarkerColor, range: NSRange(location: match.range.location, length: 1))
+                            storage.addAttribute(.foregroundColor, value: faintMarkerColor, range: NSRange(location: NSMaxRange(match.range) - 1, length: 1))
+                        }
                     }
                 }
 
                 // Markdown links `[label](url)`
-                for match in Patterns.link.matches(in: raw, range: bodyRange) {
-                    guard !intersects(match.range, anyIn: codeFenceRanges) else { continue }
-                    storage.addAttributes([
-                        .underlineStyle: NSUnderlineStyle.single.rawValue,
-                        .underlineColor: mutedColor.withAlphaComponent(0.45),
-                        .foregroundColor: primaryColor,
-                    ], range: match.range(at: 1))
-                    // Dim `[`, `](`, `url`, `)`
-                    storage.addAttribute(.foregroundColor, value: faintMarkerColor, range: NSRange(location: match.range.location, length: 1))
-                    let urlWrapperStart = NSMaxRange(match.range(at: 1))
-                    let urlWrapperLen = NSMaxRange(match.range) - urlWrapperStart
-                    storage.addAttribute(.foregroundColor, value: faintMarkerColor, range: NSRange(location: urlWrapperStart, length: urlWrapperLen))
+                if hasBracket && hasParen {
+                    let underlineColor = mutedColor.withAlphaComponent(0.45)
+                    for match in Patterns.link.matches(in: raw, range: bodyRange) {
+                        guard !Self.intersects(match.range, anyIn: codeFenceRanges) else { continue }
+                        storage.addAttributes([
+                            .underlineStyle: NSUnderlineStyle.single.rawValue,
+                            .underlineColor: underlineColor,
+                            .foregroundColor: primaryColor,
+                        ], range: match.range(at: 1))
+                        // Dim `[`, `](`, `url`, `)`
+                        storage.addAttribute(.foregroundColor, value: faintMarkerColor, range: NSRange(location: match.range.location, length: 1))
+                        let urlWrapperStart = NSMaxRange(match.range(at: 1))
+                        let urlWrapperLen = NSMaxRange(match.range) - urlWrapperStart
+                        storage.addAttribute(.foregroundColor, value: faintMarkerColor, range: NSRange(location: urlWrapperStart, length: urlWrapperLen))
+                    }
                 }
 
                 // Inline code `` `code` `` (clear any underline applied by overlapping link matches)
-                for match in Patterns.inlineCode.matches(in: raw, range: bodyRange) {
-                    guard !intersects(match.range, anyIn: codeFenceRanges) else { continue }
-                    storage.removeAttribute(.underlineStyle, range: match.range)
-                    storage.removeAttribute(.underlineColor, range: match.range)
-                    storage.addAttributes([
-                        .font: codeFont,
-                        .backgroundColor: chipBg,
-                        .foregroundColor: primaryColor,
-                    ], range: match.range)
+                if hasBacktick {
+                    for match in Patterns.inlineCode.matches(in: raw, range: bodyRange) {
+                        guard !Self.intersects(match.range, anyIn: codeFenceRanges) else { continue }
+                        storage.removeAttribute(.underlineStyle, range: match.range)
+                        storage.removeAttribute(.underlineColor, range: match.range)
+                        storage.addAttributes([
+                            .font: Styles.codeFont,
+                            .backgroundColor: chipBg,
+                            .foregroundColor: primaryColor,
+                        ], range: match.range)
+                    }
                 }
 
                 // Rune template variables `{{name}}` / `{{name:default}}`
-                for match in Patterns.variable.matches(in: raw, range: bodyRange) {
-                    storage.addAttributes([
-                        .font: NSFont.monospacedSystemFont(ofSize: 14, weight: .medium),
-                        .backgroundColor: chipBg,
-                        .foregroundColor: primaryColor,
-                    ], range: match.range)
+                if hasBrace {
+                    for match in Patterns.variable.matches(in: raw, range: bodyRange) {
+                        storage.addAttributes([
+                            .font: Styles.variableFont,
+                            .backgroundColor: chipBg,
+                            .foregroundColor: primaryColor,
+                        ], range: match.range)
+                    }
                 }
             }
 
@@ -635,8 +917,8 @@ struct StyledMarkdownEditor: NSViewRepresentable {
             if nsString.length > 0 && probeIndex < nsString.length {
                 let probeRange = NSRange(location: probeIndex, length: 1)
                 if (frontmatterEndLocation > 0 && probeIndex < frontmatterEndLocation)
-                    || intersects(probeRange, anyIn: codeFenceRanges)
-                    || intersects(probeRange, anyIn: headingRanges) {
+                    || Self.intersects(probeRange, anyIn: codeFenceRanges)
+                    || Self.intersects(probeRange, anyIn: headingRanges) {
                     let existing = storage.attributes(at: probeIndex, effectiveRange: nil)
                     var preserved = defaultTyping
                     if let font = existing[.font] { preserved[.font] = font }
@@ -695,6 +977,10 @@ final class CenteredEditorScrollView: NSScrollView {
 // MARK: - Smart Keyboard Ergonomics NSTextView
 
 final class MarkdownNSTextView: NSTextView {
+    private static let placeholderFont = NSFont.systemFont(ofSize: 15.5)
+    private static let bulletListRegex = try! NSRegularExpression(pattern: #"^(\s*)([-*])\s+(.*)$"#)
+    private static let orderedListRegex = try! NSRegularExpression(pattern: #"^(\s*)(\d+)\.\s+(.*)$"#)
+
     var placeholderText: String = ""
     var onAppearanceChange: (() -> Void)?
 
@@ -708,7 +994,7 @@ final class MarkdownNSTextView: NSTextView {
         if string.isEmpty && !placeholderText.isEmpty {
             let origin = textContainerOrigin
             let attrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: 15.5),
+                .font: Self.placeholderFont,
                 .foregroundColor: NSColor(RuneColors.ink4),
             ]
             let drawWidth = max(120, bounds.width - origin.x * 2)
@@ -754,17 +1040,18 @@ final class MarkdownNSTextView: NSTextView {
         let lineRange = ns.lineRange(for: sel)
         let line = ns.substring(with: lineRange).trimmingCharacters(in: .newlines)
 
+        let lineNS = line as NSString
+        let lineFullRange = NSRange(location: 0, length: lineNS.length)
+
         // Bullet list continuation (`- `, `* `)
-        if let bulletMatch = line.range(of: #"^(\s*)([-*])\s+(.*)$"#, options: .regularExpression) {
-            _ = bulletMatch
-            let indent = String(line.prefix(while: { $0 == " " || $0 == "\t" }))
-            let rest = line.dropFirst(indent.count)
-            let marker = String(rest.prefix(1))
-            let content = rest.dropFirst(2).trimmingCharacters(in: .whitespaces)
+        if let match = Self.bulletListRegex.firstMatch(in: line, range: lineFullRange) {
+            let indent = lineNS.substring(with: match.range(at: 1))
+            let marker = lineNS.substring(with: match.range(at: 2))
+            let content = lineNS.substring(with: match.range(at: 3)).trimmingCharacters(in: .whitespaces)
 
             if content.isEmpty {
                 // Pressing Enter on an empty bullet exits the list cleanly
-                let replaceRange = NSRange(location: lineRange.location, length: (line as NSString).length)
+                let replaceRange = NSRange(location: lineRange.location, length: lineNS.length)
                 if shouldChangeText(in: replaceRange, replacementString: "") {
                     textStorage?.replaceCharacters(in: replaceRange, with: "")
                     didChangeText()
@@ -778,9 +1065,7 @@ final class MarkdownNSTextView: NSTextView {
         }
 
         // Ordered list continuation (`1. `, `2. `)
-        if let regex = try? NSRegularExpression(pattern: #"^(\s*)(\d+)\.\s+(.*)$"#),
-           let match = regex.firstMatch(in: line, range: NSRange(location: 0, length: (line as NSString).length)) {
-            let lineNS = line as NSString
+        if let match = Self.orderedListRegex.firstMatch(in: line, range: lineFullRange) {
             let indent = lineNS.substring(with: match.range(at: 1))
             let num = Int(lineNS.substring(with: match.range(at: 2))) ?? 1
             let content = lineNS.substring(with: match.range(at: 3)).trimmingCharacters(in: .whitespaces)

@@ -25,22 +25,42 @@ struct QuickPickerView: View {
     @State private var pendingLaunchDestinationID: String? = nil
     @State private var varValues: [String: String] = [:]
     @State private var renderContext = PromptRenderContext()
+    @State private var matchingPrompts: [PromptItem] = []
+    @State private var matchingSkills: [Skill] = []
     @FocusState private var searchFocused: Bool
     @FocusState private var focusedVariableName: String?
 
-    private var matchingPrompts: [PromptItem] {
-        Array(
-            SearchEngine.filterPrompts(
-                model.allPrompts,
-                query: query,
-                sort: .recentlyUsed,
-                usage: model.usageRecords
-            ).prefix(5)
+    private struct SearchInputKey: Equatable {
+        let query: String
+        let promptsRev: Int
+        let mountedVaultsRev: Int
+        let mountedPromptsRev: Int
+        let usageRev: Int
+        let skillsRev: Int
+    }
+
+    private var searchInputKey: SearchInputKey {
+        SearchInputKey(
+            query: query,
+            promptsRev: model.promptsRevision,
+            mountedVaultsRev: model.mountedVaultsRevision,
+            mountedPromptsRev: model.mountedPromptsRevision,
+            usageRev: model.usageRevision,
+            skillsRev: model.skillsRevision
         )
     }
 
-    private var matchingSkills: [Skill] {
-        Array(SearchEngine.filterSkills(model.skills, query: query, filter: .all).prefix(5))
+    private func refreshSearchResults() {
+        matchingPrompts = SearchEngine.topPrompts(
+            model.allPrompts,
+            query: query,
+            sort: .recentlyUsed,
+            usage: model.usageRecords,
+            limit: 5
+        )
+        matchingSkills = Array(
+            SearchEngine.filterSkills(model.skills, query: query, filter: .all).prefix(5)
+        )
     }
 
     private var totalResultCount: Int {
@@ -99,6 +119,9 @@ struct QuickPickerView: View {
         }
         .onChange(of: query) { _, _ in
             selectedIndex = 0
+        }
+        .onChange(of: searchInputKey) { _, _ in
+            refreshSearchResults()
         }
         .onChange(of: fillingPrompt?.id) { _, _ in
             renderContext = model.currentRenderContext(selection: session.capturedSelection)
@@ -728,8 +751,9 @@ struct QuickPickerView: View {
         selectedIndex = 0
         pendingLaunchDestinationID = nil
         session.isAccessibilityTrusted = DirectPasteService.shared.isAccessibilityTrusted
-        model.refreshInstalledHarnesses()
+        model.refreshInstalledHarnessesIfStale()
         renderContext = model.currentRenderContext(selection: session.capturedSelection)
+        refreshSearchResults()
         if let prompt = session.initialFillPrompt {
             session.initialFillPrompt = nil
             varValues = model.variableInputs[prompt.id] ?? [:]

@@ -300,29 +300,7 @@ public struct RunePackBundle: Codable, Equatable, Sendable {
 
     /// Configured JSONDecoder accepting both standard and fractional-second ISO-8601 timestamps.
     public static func makeJSONDecoder() -> JSONDecoder {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .custom { decoder in
-            let container = try decoder.singleValueContainer()
-            let value = try container.decode(String.self)
-
-            let fractional = ISO8601DateFormatter()
-            fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            if let date = fractional.date(from: value) {
-                return date
-            }
-
-            let standard = ISO8601DateFormatter()
-            standard.formatOptions = [.withInternetDateTime]
-            if let date = standard.date(from: value) {
-                return date
-            }
-
-            throw DecodingError.dataCorruptedError(
-                in: container,
-                debugDescription: "Invalid ISO-8601 date string: \(value)"
-            )
-        }
-        return decoder
+        RuneDateCoding.makeISO8601Decoder()
     }
 }
 

@@ -1,4 +1,51 @@
 import Foundation
+import os
+
+struct CachedPromptEntry: Sendable {
+    let mtime: TimeInterval
+    let fileSize: Int
+    let inode: Int
+    let item: PromptItem
+}
+
+/// Thread-safe incremental file cache keyed by `(vaultPath -> [filePath: CachedPromptEntry])`.
+/// Reuses parsed `PromptItem`s (and their warm `_derived` caches!) whenever `(mtime, fileSize, inode)` match.
+final class PromptFileReadCache: @unchecked Sendable {
+    static let shared = PromptFileReadCache()
+
+    private let lock = OSAllocatedUnfairLock()
+    private var vaults: [String: [String: CachedPromptEntry]] = [:]
+
+    func cachedItem(vaultKey: String, path: String, mtime: TimeInterval, fileSize: Int, inode: Int) -> PromptItem? {
+        lock.withLock {
+            guard let entry = vaults[vaultKey]?[path],
+                  entry.mtime == mtime,
+                  entry.fileSize == fileSize,
+                  entry.inode == inode else {
+                return nil
+            }
+            return entry.item
+        }
+    }
+
+    func replaceVault(vaultKey: String, entries: [String: CachedPromptEntry]) {
+        lock.withLock {
+            vaults[vaultKey] = entries
+        }
+    }
+
+    func invalidate(vaultKey: String) {
+        lock.withLock {
+            _ = vaults.removeValue(forKey: vaultKey)
+        }
+    }
+
+    func invalidatePath(vaultKey: String, path: String) {
+        lock.withLock {
+            _ = vaults[vaultKey]?.removeValue(forKey: path)
+        }
+    }
+}
 
 public struct PromptVaultStore: Sendable {
     public let vaultURL: URL
@@ -73,7 +120,13 @@ public struct PromptVaultStore: Sendable {
         let resolvedVaultURL = vaultURL.resolvingSymlinksInPath().standardizedFileURL
         guard fm.fileExists(atPath: resolvedVaultURL.path) else { return [] }
 
-        let keys: [URLResourceKey] = [.isDirectoryKey, .contentModificationDateKey]
+        let keys: [URLResourceKey] = [
+            .isDirectoryKey,
+            .isSymbolicLinkKey,
+            .contentModificationDateKey,
+            .fileSizeKey,
+            .fileResourceIdentifierKey
+        ]
         guard let enumerator = fm.enumerator(
             at: resolvedVaultURL,
             includingPropertiesForKeys: keys,
@@ -83,16 +136,47 @@ public struct PromptVaultStore: Sendable {
         }
 
         let canonicalVaultPath = resolvedVaultURL.path
+        let canonicalVaultPrefix = canonicalVaultPath + "/"
         var prompts: [PromptItem] = []
+        var nextCacheEntries: [String: CachedPromptEntry] = [:]
 
         for case let fileURL as URL in enumerator {
             guard fileURL.pathExtension.lowercased() == "md" else { continue }
+            let values = try? fileURL.resourceValues(forKeys: Set(keys))
+            if values?.isDirectory == true { continue }
+
+            let isSymlink = values?.isSymbolicLink == true
+            let standardPath = isSymlink
+                ? fileURL.resolvingSymlinksInPath().standardizedFileURL.path
+                : fileURL.standardizedFileURL.path
+
+            let modDate = values?.contentModificationDate ?? Date()
+            let mtime = modDate.timeIntervalSinceReferenceDate
+            let fileSize = values?.fileSize ?? -1
+            let inode = (values?.fileResourceIdentifier as? NSObject)?.hash ?? 0
+
+            if let cached = PromptFileReadCache.shared.cachedItem(
+                vaultKey: canonicalVaultPath,
+                path: standardPath,
+                mtime: mtime,
+                fileSize: fileSize,
+                inode: inode
+            ) {
+                prompts.append(cached)
+                nextCacheEntries[standardPath] = CachedPromptEntry(
+                    mtime: mtime,
+                    fileSize: fileSize,
+                    inode: inode,
+                    item: cached
+                )
+                continue
+            }
+
             guard let raw = try? String(contentsOf: fileURL, encoding: .utf8) else { continue }
 
-            let standardPath = fileURL.resolvingSymlinksInPath().standardizedFileURL.path
-            var relativePath = standardPath
-            if relativePath.hasPrefix(canonicalVaultPath + "/") {
-                relativePath = String(relativePath.dropFirst(canonicalVaultPath.count + 1))
+            let relativePath: String
+            if standardPath.hasPrefix(canonicalVaultPrefix) {
+                relativePath = String(standardPath.dropFirst(canonicalVaultPrefix.count))
             } else {
                 relativePath = fileURL.lastPathComponent
             }
@@ -117,28 +201,33 @@ public struct PromptVaultStore: Sendable {
             let isFavorite = (parsed.fields["favorite"]?.lowercased() == "true") ||
                 (parsed.fields["pinned"]?.lowercased() == "true")
 
-            let modDate = (try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date()
-
             var extra = parsed.fields
             extra.removeValue(forKey: "title")
             extra.removeValue(forKey: "tags")
             extra.removeValue(forKey: "favorite")
             extra.removeValue(forKey: "pinned")
 
-            prompts.append(
-                PromptItem(
-                    id: relativePath,
-                    title: title,
-                    folder: folder == "." ? "" : folder,
-                    tags: tags,
-                    isFavorite: isFavorite,
-                    body: parsed.body,
-                    fileURL: fileURL,
-                    updatedAt: modDate,
-                    extraFrontmatter: extra
-                )
+            let item = PromptItem(
+                id: relativePath,
+                title: title,
+                folder: folder == "." ? "" : folder,
+                tags: tags,
+                isFavorite: isFavorite,
+                body: parsed.body,
+                fileURL: fileURL,
+                updatedAt: modDate,
+                extraFrontmatter: extra
+            )
+            prompts.append(item)
+            nextCacheEntries[standardPath] = CachedPromptEntry(
+                mtime: mtime,
+                fileSize: fileSize,
+                inode: inode,
+                item: item
             )
         }
+
+        PromptFileReadCache.shared.replaceVault(vaultKey: canonicalVaultPath, entries: nextCacheEntries)
 
         return prompts.sorted {
             if $0.isFavorite != $1.isFavorite { return $0.isFavorite && !$1.isFavorite }
@@ -184,6 +273,8 @@ public struct PromptVaultStore: Sendable {
             body: body
         )
         try Data(content.utf8).write(to: candidateURL, options: .atomic)
+        let vaultKey = vaultURL.resolvingSymlinksInPath().standardizedFileURL.path
+        PromptFileReadCache.shared.invalidatePath(vaultKey: vaultKey, path: candidateURL.resolvingSymlinksInPath().standardizedFileURL.path)
 
         let relPath = cleanFolder.isEmpty
             ? candidateURL.lastPathComponent
@@ -253,6 +344,10 @@ public struct PromptVaultStore: Sendable {
             try Data(content.utf8).write(to: destinationURL, options: .atomic)
         }
 
+        let vaultKey = vaultURL.resolvingSymlinksInPath().standardizedFileURL.path
+        PromptFileReadCache.shared.invalidatePath(vaultKey: vaultKey, path: prompt.fileURL.resolvingSymlinksInPath().standardizedFileURL.path)
+        PromptFileReadCache.shared.invalidatePath(vaultKey: vaultKey, path: destinationURL.resolvingSymlinksInPath().standardizedFileURL.path)
+
         let relPath = cleanFolder.isEmpty
             ? destinationURL.lastPathComponent
             : "\(cleanFolder)/\(destinationURL.lastPathComponent)"
@@ -275,6 +370,8 @@ public struct PromptVaultStore: Sendable {
         guard isPathInsideVault(prompt.fileURL) else {
             throw VaultFolderError.invalidFolderName(prompt.id)
         }
+        let vaultKey = vaultURL.resolvingSymlinksInPath().standardizedFileURL.path
+        PromptFileReadCache.shared.invalidatePath(vaultKey: vaultKey, path: prompt.fileURL.resolvingSymlinksInPath().standardizedFileURL.path)
         guard fm.fileExists(atPath: prompt.fileURL.path) else { return }
         #if os(macOS)
         do {
@@ -299,18 +396,7 @@ public struct PromptVaultStore: Sendable {
         guard FileManager.default.fileExists(atPath: profilesFileURL.path) else { return [] }
         let data = try Data(contentsOf: profilesFileURL)
         if data.isEmpty { return [] }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .custom { decoder in
-            let container = try decoder.singleValueContainer()
-            let raw = try container.decode(String.self)
-            let fractional = ISO8601DateFormatter()
-            fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            if let date = fractional.date(from: raw) { return date }
-            let standard = ISO8601DateFormatter()
-            standard.formatOptions = [.withInternetDateTime]
-            if let date = standard.date(from: raw) { return date }
-            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid ISO8601 date: \(raw)")
-        }
+        let decoder = RuneDateCoding.makeISO8601Decoder()
         return try decoder.decode([SkillProfile].self, from: data)
     }
 

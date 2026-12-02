@@ -40,9 +40,14 @@ public struct PromptSearchQuery: Equatable, Sendable {
     public func matchesTags(_ promptTags: [String]) -> Bool {
         guard !tags.isEmpty || partialTag != nil else { return true }
         let normalized = promptTags.map(Self.normalize).filter { !$0.isEmpty }
-        guard tags.allSatisfy(normalized.contains) else { return false }
+        return matchesNormalizedTags(normalized)
+    }
+
+    public func matchesNormalizedTags(_ normalizedPromptTags: [String]) -> Bool {
+        guard !tags.isEmpty || partialTag != nil else { return true }
+        guard tags.allSatisfy(normalizedPromptTags.contains) else { return false }
         if let partialTag {
-            return normalized.contains { $0.hasPrefix(partialTag) }
+            return normalizedPromptTags.contains { $0.hasPrefix(partialTag) }
         }
         return true
     }

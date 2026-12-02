@@ -407,3 +407,136 @@
   .rn-hero-icon { width: 64px; height: 64px; border-radius: 16px; margin-bottom: 28px; }
 }
 @media (max-width: 767px) { .screenshot-gallery { padding-inline: var(--gut); } }
+
+/* Rune 1.1.0 sections: keep one-screen rhythm on desktop without clipping taller content */
+main > :is(#skills, #mcp, #teams, #questions) {
+  height: auto;
+  min-height: 100vh;
+  min-height: 100svh;
+}
+
+main code {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  padding: 0.1em 0.35em;
+  border-radius: 5px;
+  background: color-mix(in oklab, var(--ink) 7%, transparent);
+}
+
+.rn-points {
+  margin-top: var(--s-6);
+  border-top: 1px solid var(--line);
+}
+
+.rn-points > li {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-1);
+  padding-block: var(--s-4);
+}
+
+.rn-points > li:first-child {
+  padding-top: var(--s-4);
+}
+
+.rn-points > li > p {
+  color: var(--muted);
+}
+
+.rn-crop-shot {
+  width: 920px;
+  max-width: none;
+  border-radius: 16px;
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 2px 8px rgba(26, 26, 24, 0.08), 0 18px 40px rgba(26, 26, 24, 0.14);
+}
+
+.ground-inverse .rn-crop-shot,
+:root[data-theme="dark"] .rn-crop-shot {
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.32), 0 20px 44px rgba(0, 0, 0, 0.44);
+}
+
+.rn-crop-shot--card {
+  width: 820px;
+  border-radius: 14px;
+}
+
+/* Terminal card inside #mcp profile panel */
+.rn-term {
+  width: 580px;
+  min-height: 100%;
+  max-width: none;
+  border-radius: 14px 14px 0 0;
+  overflow: hidden;
+  background: #171717;
+  color: #f4f4f1;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow: 0 2px 8px rgba(26, 26, 24, 0.14), 0 22px 44px rgba(26, 26, 24, 0.24);
+  font-family: var(--font-mono);
+}
+
+.rn-term__bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 11px 16px;
+  background: #20201f;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 12px;
+  color: #9e9e99;
+}
+
+.rn-term__dots {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.rn-term__dots i {
+  display: block;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.rn-term__body {
+  margin: 0;
+  padding: 18px 20px 26px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.65;
+  white-space: pre;
+  color: #e7e7e2;
+}
+
+.rn-term__prompt { color: #74c690; }
+.rn-term__cmd { color: #ffffff; font-weight: 500; }
+.rn-term__dim { color: #9a9a94; }
+.rn-term__ok { color: #74c690; }
+
+#mcp .panel {
+  --p-h: clamp(280px, 23vw + 16px, 344px);
+}
+
+#teams .frame {
+  aspect-ratio: 1 / 1;
+}
+
+@media (max-width: 639px) {
+  .rn-crop-shot {
+    width: 640px;
+  }
+
+  .rn-crop-shot--card {
+    width: 560px;
+  }
+
+  .rn-term {
+    width: 440px;
+  }
+
+  .rn-term__body {
+    font-size: 12px;
+    padding: 14px 16px 22px;
+  }
+}

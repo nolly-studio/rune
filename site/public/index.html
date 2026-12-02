@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Rune: a prompt library and AI skills manager for Mac</title>
-<meta name="description" content="Keep prompts as Markdown files, paste them into any app with one shortcut, and switch Claude, Codex, Cursor and Gemini skills from one window. Free and open source.">
+<title>Rune: prompts, AI skills, MCP servers and team vaults for Mac</title>
+<meta name="description" content="Store Markdown prompts on your Mac, toggle skills and MCP servers across Claude, Codex, Cursor and Gemini, and mount read-only team Git vaults. Free and open source.">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Rune: a prompt library and AI skills manager for Mac">
-<meta property="og:description" content="Markdown prompts with fill-in variables, a command bar for every app, and one home for your AI skills.">
+<meta property="og:title" content="Rune: prompts, AI skills, MCP servers and team vaults for Mac">
+<meta property="og:description" content="Markdown prompts with fill-in variables, one toggle board for skills and MCP servers, and mounted team Git vaults on Mac.">
 <meta property="og:image" content="https://rune-app.dev-744.workers.dev/screenshots/01-prompts-light.jpg">
 <meta property="og:url" content="https://rune-app.dev-744.workers.dev">
 <meta name="twitter:card" content="summary_large_image">
@@ -76,15 +76,16 @@
   @media (min-width: 640px) and (max-width: 1023px) { #save .frame { height: 600px; } }
   @media (max-width: 639px) { #save .frame { height: 420px; } }
   #skills .frame { aspect-ratio: 1 / 1; }
-  .ic-row { display: flex; flex-wrap: wrap; gap: var(--s-4); margin-top: var(--s-5); }
+  .ic-row { display: flex; flex-wrap: wrap; gap: var(--s-4); margin-top: var(--s-5); border-top: 0; padding: 0; }
   .ic-row img { width: 28px; height: 28px; }
 </style>
 </head>
 <body>
 <!-- Top of the page: the original Rune navbar, hero and screenshot gallery (home.css, light and dark).
      From #save down: sections built with the design kit in assets/ (tasteskill): the Save to Rune card on
-     the app's sage gradient, the Markdown statement (liquid-type moment), the skills band, questions,
-     and the close + footer. theme.js switches both halves through :root[data-theme]. -->
+     the app's sage gradient, the Markdown statement (liquid-type moment), the skills + audit band,
+     the MCP servers + CLI profiles band, team Git vaults + .runepack bundles, questions, and the close +
+     footer. theme.js switches both halves through :root[data-theme]. -->
 
   <div class="rn-hero-aura" aria-hidden="true"></div>
 
@@ -118,7 +119,7 @@
         <img src="/icon.png" alt="Rune app icon" class="rn-hero-icon" width="80" height="80">
         <h1>The prompt library<br>for your Mac</h1>
         <p class="rn-hero-lead">
-          Rune keeps every prompt as a Markdown file, pastes it into any app with one shortcut, and runs your Claude, Codex, Cursor and Gemini skills from one window. Free and open source.
+          Rune stores your prompts as Markdown files, toggles skills and MCP servers across Claude, Codex, Cursor and Gemini, and mounts shared team Git vaults in one Mac window. Free and open source.
         </p>
         <div class="rn-hero-actions">
           <a href="https://github.com/nolly-studio/rune/releases/latest/download/Rune.dmg" class="btn-download">
@@ -153,8 +154,8 @@
           <img class="shot-dark" src="/screenshots/03-editor-dark.jpg" alt="Rune split Markdown editor and live preview in dark mode" width="2000" height="1300" decoding="async">
         </figure>
         <figure class="shot-frame">
-          <img class="shot-light" src="/screenshots/04-skills-light.jpg" alt="Rune Agent Skills library and context load readout in light mode" width="2000" height="1300" decoding="async">
-          <img class="shot-dark" src="/screenshots/04-skills-dark.jpg" alt="Rune Agent Skills library and context load readout in dark mode" width="2000" height="1300" decoding="async">
+          <img class="shot-light" src="/screenshots/04-skills-light.jpg" alt="Rune Agent Skills library with combined MCP token load, health audit banner, and active profile in light mode" width="2000" height="1300" decoding="async">
+          <img class="shot-dark" src="/screenshots/04-skills-dark.jpg" alt="Rune Agent Skills library with combined MCP token load, health audit banner, and active profile in dark mode" width="2000" height="1300" decoding="async">
         </figure>
         <figure class="shot-frame">
           <img class="shot-light" src="/screenshots/05-skill-focus-light.jpg" alt="Rune skill detail view with Claude modes and runtime links in light mode" width="2000" height="1300" decoding="async">
@@ -164,6 +165,14 @@
           <img class="shot-light" src="/screenshots/06-settings-light.jpg" alt="Rune Settings for Vault, Skills, and MCP config in light mode" width="2000" height="1300" decoding="async">
           <img class="shot-dark" src="/screenshots/06-settings-dark.jpg" alt="Rune Settings for Vault, Skills, and MCP config in dark mode" width="2000" height="1300" decoding="async">
         </figure>
+        <figure class="shot-frame">
+          <img class="shot-light" src="/screenshots/07-mcps-light.jpg" alt="Rune MCP Servers manager with client filters, enabled and paused servers, and token estimates in light mode" width="2000" height="1300" decoding="async">
+          <img class="shot-dark" src="/screenshots/07-mcps-dark.jpg" alt="Rune MCP Servers manager with client filters, enabled and paused servers, and token estimates in dark mode" width="2000" height="1300" decoding="async">
+        </figure>
+        <figure class="shot-frame">
+          <img class="shot-light" src="/screenshots/08-team-vaults-light.jpg" alt="Rune mounted read-only Team Engineering Git vault with sync status and team skills in light mode" width="2000" height="1300" decoding="async">
+          <img class="shot-dark" src="/screenshots/08-team-vaults-dark.jpg" alt="Rune mounted read-only Team Engineering Git vault with sync status and team skills in dark mode" width="2000" height="1300" decoding="async">
+        </figure>
       </div>
     </section>
   </div>
@@ -172,7 +181,7 @@
     <div class="wrap">
       <div class="grid">
         <h2 class="span-5" id="save-h">Your AI apps can save to Rune</h2>
-        <p class="span-6 start-7 muted">Install the Save to Rune skill from the app. Then ask Claude, Codex, Cursor or Gemini to turn a chat into a prompt or a skill, and it appears in your library within a second.</p>
+        <p class="span-6 start-7 muted">Install the Save to Rune skill from the app. Ask Claude, Codex, Cursor or Gemini to save a prompt, write a skill or switch a profile, and your library updates within a second.</p>
       </div>
       <div class="frame" data-visual role="img" aria-label="The Save to Rune card in the Rune app, with Install skill and How it works buttons">
         <div class="save" aria-hidden="true">
@@ -192,7 +201,7 @@
   <section class="section statement" id="files" data-moment="liquid-type" aria-labelledby="files-h">
     <div class="wrap">
       <h2 class="mo-lt__type" id="files-h">Plain Markdown files on your Mac</h2>
-      <p class="t-lead muted measure" style="margin-top:var(--s-6)">No account, no analytics and no cloud database. Rune reaches the network only to browse skills.sh, check for updates or load the author pictures you turn on.</p>
+      <p class="t-lead muted measure" style="margin-top:var(--s-6)">No account, no analytics and no cloud database. Rune reaches the network only to browse skills.sh, sync a mounted Git vault, check for updates or load author pictures you turn on.</p>
     </div>
   </section>
 
@@ -201,7 +210,17 @@
       <div class="grid">
         <div class="span-5 stack-4">
           <h2 id="skills-h">One skills folder for four AI apps</h2>
-          <p class="t-lead">Rune keeps skills in ~/.agents/skills and links them into Claude, Codex, Cursor and Gemini. Browse skills.sh, read every file before you install, and check for updates.</p>
+          <p class="t-lead">Rune stores skills in <code>~/.agents/skills</code> and links them into Claude, Codex, Cursor and Gemini. Track combined startup context load across active skills and MCP servers before a session starts.</p>
+          <ul class="rows rn-points">
+            <li>
+              <span class="rows__name">Local health audit</span>
+              <p>Catches overlapping triggers, bloated descriptions, dangling symlinks and orphan overrides offline, with one-click safe fixes.</p>
+            </li>
+            <li>
+              <span class="rows__name">Pre-install inspection</span>
+              <p>Browse skills.sh, read every file and script before installing, and check for upstream updates.</p>
+            </li>
+          </ul>
           <div class="ic-row">
             <img loading="lazy" src="assets/icons/claude.svg" alt="Claude" width="28" height="28">
             <span class="ic-tile"><img loading="lazy" src="assets/icons/codex.svg" alt="Codex" width="28" height="28"></span>
@@ -210,15 +229,87 @@
           </div>
         </div>
         <div class="frame frame--split span-6 start-7">
-          <div class="stage stage--fade-br"><div class="at-corner to-edge" style="--ax:56px;--ay:56px">
-            <img src="/screenshots/04-skills-dark.jpg" alt="The Rune skills library with each skill's mode and token load" width="2000" height="1300" loading="lazy" style="display:block;width:1040px;max-width:none;border-radius:17px">
+          <div class="stage stage--fade-br"><div class="at-corner to-edge" style="--ax:44px;--ay:44px">
+            <img class="rn-crop-shot" src="/screenshots/04-skills-dark.jpg" alt="Rune skills library with combined MCP token load, health audit banner, and active Coding profile" width="2000" height="1300" loading="lazy">
           </div></div>
         </div>
       </div>
     </div>
   </section>
 
-  <section class="section" id="questions" aria-labelledby="questions-h">
+  <section class="section ground-surface" id="mcp" aria-labelledby="mcp-h">
+    <div class="wrap">
+      <div class="grid">
+        <h2 class="span-5" id="mcp-h">One MCP board for five AI clients</h2>
+        <p class="span-6 start-7 muted">Inspect, add and toggle MCP servers across Claude Desktop, Claude Code, Cursor, Codex and Gemini. Rune patches JSON atomically and edits <code>~/.codex/config.toml</code> while preserving comments.</p>
+      </div>
+      <div class="grid" style="margin-top:var(--s-7)">
+        <div class="card card--row span-6">
+          <h3>Pause servers in a local 0600 stash</h3>
+          <p>Toggling a server off moves its config and API keys to a local <code>0600</code> stash until you turn it back on.</p>
+          <div class="panel">
+            <div class="stage stage--fade-br"><div class="at-corner to-edge" style="--ax:28px;--ay:28px">
+              <img class="shot-light rn-crop-shot rn-crop-shot--card" src="/screenshots/07-mcps-light.jpg" alt="Rune MCP Servers view with client filters, enabled and paused servers, and token estimates in light mode" width="2000" height="1300" loading="lazy">
+              <img class="shot-dark rn-crop-shot rn-crop-shot--card" src="/screenshots/07-mcps-dark.jpg" alt="Rune MCP Servers view with client filters, enabled and paused servers, and token estimates in dark mode" width="2000" height="1300" loading="lazy">
+            </div></div>
+          </div>
+        </div>
+        <div class="card card--row span-6">
+          <h3>Flip skills and MCPs from one profile</h3>
+          <p>Run <code>rune-cli profile apply Coding</code> from <code>direnv</code>, a git hook or AI chat to switch skill modes and MCP servers together.</p>
+          <div class="panel">
+            <div class="stage stage--fade-br"><div class="at-corner to-edge" style="--ax:28px;--ay:28px">
+              <div class="rn-term" role="img" aria-label="Terminal running rune-cli profile apply Coding and rune-cli skills audit">
+                <div class="rn-term__bar" aria-hidden="true">
+                  <span class="rn-term__dots"><i></i><i></i><i></i></span>
+                  <span>~/dev/api &mdash; zsh</span>
+                </div>
+<pre class="rn-term__body" aria-hidden="true"><span class="rn-term__prompt">$</span> <span class="rn-term__cmd">rune-cli profile apply Coding</span>
+Applied profile &ldquo;Coding&rdquo;:
+  skill postgres-query-tuning: <span class="rn-term__dim">off -&gt;</span> <span class="rn-term__ok">on</span>
+  skill sql-performance-advisor: <span class="rn-term__dim">off -&gt;</span> slash
+  mcp github &middot; claude-code: <span class="rn-term__dim">off -&gt;</span> <span class="rn-term__ok">on</span>
+  mcp linear &middot; claude-code: <span class="rn-term__dim">on -&gt; off</span>
+
+<span class="rn-term__prompt">$</span> <span class="rn-term__cmd">rune-cli skills audit</span>
+Skill health score: <span class="rn-term__ok">84/100</span> <span class="rn-term__dim">(4 skills scanned)</span>
+Summary: 1 error, 2 warnings &middot; save ~34 tok</pre>
+              </div>
+            </div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="teams" aria-labelledby="teams-h">
+    <div class="wrap">
+      <div class="grid">
+        <div class="span-5 stack-4">
+          <h2 id="teams-h">Team Git vaults and setup bundles</h2>
+          <p class="t-lead">Mount a shared Git repository beside your personal vault as a read-only library of prompts and skills. Pull updates with fast-forward sync and no hosted service.</p>
+          <ul class="rows rn-points">
+            <li>
+              <span class="rows__name">Mounted team Git vaults</span>
+              <p>Read-only edit guards keep shared prompts safe, branch status sits in the sidebar, and team <code>skills/</code> load straight from the repository.</p>
+            </li>
+            <li>
+              <span class="rows__name">Shareable .runepack bundles</span>
+              <p>Export a profile, its skills, companion prompts and MCP templates in one file. Every secret value is scrubbed to <code>${VAR}</code> before export.</p>
+            </li>
+          </ul>
+        </div>
+        <div class="frame frame--split span-6 start-7">
+          <div class="stage stage--fade-br"><div class="at-corner to-edge" style="--ax:44px;--ay:44px">
+            <img class="shot-light rn-crop-shot" src="/screenshots/08-team-vaults-light.jpg" alt="Rune mounted read-only Team Engineering Git vault with sync status and team skills in light mode" width="2000" height="1300" loading="lazy">
+            <img class="shot-dark rn-crop-shot" src="/screenshots/08-team-vaults-dark.jpg" alt="Rune mounted read-only Team Engineering Git vault with sync status and team skills in dark mode" width="2000" height="1300" loading="lazy">
+          </div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section ground-surface" id="questions" aria-labelledby="questions-h">
     <div class="wrap">
       <div class="grid">
         <div class="span-5 stack-4">
@@ -233,7 +324,10 @@
           <div class="faq__item"><h3>How do app updates arrive?</h3><p>Through Sparkle 2, from the app menu. Every update is signed and checked before it installs.</p></div>
           <div class="faq__item"><h3>Where are my prompts stored?</h3><p>In the folder you choose, as Markdown files: iCloud Drive, Documents or an Obsidian vault.</p></div>
           <div class="faq__item"><h3>Which AI apps can prompts go to?</h3><p>Claude, ChatGPT, Codex, Cursor, Perplexity and Gemini, plus any Mac app or link you add in Settings.</p></div>
-          <div class="faq__item"><h3>Can other apps read my prompts over MCP?</h3><p>Yes. Rune ships an MCP server over stdio and the rune-cli command line, both set up from Settings.</p></div>
+          <div class="faq__item"><h3>Where do API keys go when I pause an MCP server?</h3><p>Into a local <code>0600</code> stash file on your Mac. Pausing removes the server from the client config while keeping credentials on your machine.</p></div>
+          <div class="faq__item"><h3>How do mounted team Git vaults stay in sync?</h3><p>Mount any local Git clone beside your personal vault as read-only or read-write. Rune runs fast-forward pulls, flags dirty or diverged branches, and loads shared <code>skills/</code> straight from the repository.</p></div>
+          <div class="faq__item"><h3>How do rune-cli and profile automation work?</h3><p>Rune ships a stdio MCP server and the <code>rune-cli</code> binary. Run <code>rune-cli profile apply Coding</code> from <code>direnv</code>, git hooks or AI chat to flip skill modes and MCP servers in one step.</p></div>
+          <div class="faq__item"><h3>Are secrets included in a .runepack setup bundle?</h3><p>No. A <code>.runepack</code> bundle packages a profile, its skills, companion prompts and MCP templates. Every secret value is scrubbed to a <code>${VAR}</code> token for teammates to fill on import.</p></div>
         </div>
       </div>
     </div>
@@ -253,10 +347,10 @@
       <div class="grid">
         <div class="span-4 stack-4">
           <a class="nav__logo" href="#top"><img src="/icon-128.png" alt="" width="28" height="28" loading="lazy" style="border-radius:7px">Rune</a>
-          <p class="footer__lede">Prompts and skills, kept as files.</p>
+          <p class="footer__lede">Prompts, skills and MCPs, kept as files.</p>
         </div>
-        <div class="span-2 footer__col"><h3>App</h3><ul><li><a href="#screenshots">Screenshots</a></li><li><a href="#files">Your files</a></li></ul></div>
-        <div class="span-2 footer__col"><h3>Skills</h3><ul><li><a href="#skills">Skills folder</a></li><li><a href="#save">Save to Rune</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>App</h3><ul><li><a href="#screenshots">Screenshots</a></li><li><a href="#files">Your files</a></li><li><a href="#teams">Team vaults</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Tools</h3><ul><li><a href="#skills">Skills folder</a></li><li><a href="#mcp">MCP servers</a></li><li><a href="#save">Save to Rune</a></li></ul></div>
         <div class="span-2 footer__col"><h3>Questions</h3><ul><li><a href="#questions">FAQ</a></li><li><a href="https://github.com/nolly-studio/rune/issues">Issues</a></li></ul></div>
         <div class="span-2 footer__col"><h3>Releases</h3><ul><li><a href="/changelog">Changelog</a></li><li><a href="/appcast.xml">Appcast</a></li></ul></div>
       </div>

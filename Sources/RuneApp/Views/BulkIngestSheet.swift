@@ -41,6 +41,7 @@ struct BulkIngestSheet: View {
     @State private var rawInputText: String = ""
     @State private var stagedFileCandidates: [IngestCandidate] = []
     @State private var stagedPackSkills: [RunePackBundle.SkillEntry] = []
+    @State private var stagedSetupBundle: RunePackBundle? = nil
     @State private var installBundledSkills: Bool = true
     @State private var isDropTargeted = false
 
@@ -72,13 +73,15 @@ struct BulkIngestSheet: View {
         initialSelectedID: String? = nil,
         initialDefaultFolder: String = "Inbox"
     ) {
+        let preStagedSetupBundle = initialStagedURLs.isEmpty ? nil : Self.extractFirstSetupBundle(from: initialStagedURLs)
         let preStaged = initialStagedURLs.isEmpty ? [] : BulkIngestParser.parseFiles(at: initialStagedURLs)
         let preStagedSkills = initialStagedURLs.isEmpty ? [] : Self.extractSkills(from: initialStagedURLs)
         _step = State(initialValue: initialStep)
-        _inputTab = State(initialValue: (preStaged.isEmpty && preStagedSkills.isEmpty) ? initialInputTab : .files)
+        _inputTab = State(initialValue: (preStaged.isEmpty && preStagedSkills.isEmpty && preStagedSetupBundle == nil) ? initialInputTab : .files)
         _rawInputText = State(initialValue: initialRawText)
         _stagedFileCandidates = State(initialValue: preStaged)
         _stagedPackSkills = State(initialValue: preStagedSkills)
+        _stagedSetupBundle = State(initialValue: preStagedSetupBundle)
         _installBundledSkills = State(initialValue: true)
         _isAIPrepExpanded = State(initialValue: initialAIPrepExpanded)
         _showFormatterPreview = State(initialValue: initialShowFormatterPreview)
@@ -177,40 +180,82 @@ struct BulkIngestSheet: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            wizardHeader
+        Group {
+            if let setupBundle = stagedSetupBundle {
+                SetupBundleImportView(
+                    bundle: setupBundle,
+                    installMCPHandler: { selection in
+                        let cleanEnv = selection.envValues.filter {
+                            !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        }
+                        let definition = MCPServerDefinition(
+                            name: selection.entry.name,
+                            transport: selection.entry.transport,
+                            command: selection.entry.command,
+                            args: selection.entry.args,
+                            url: selection.entry.url,
+                            env: cleanEnv
+                        )
+                        let targets: Set<MCPHarness> = selection.targetHarnesses.isEmpty
+                            ? Set(model.detectedMCPHarnesses.isEmpty ? [.claudeCode] : model.detectedMCPHarnesses)
+                            : Set(selection.targetHarnesses)
+                        try model.mcpStore.saveServerDefinition(definition, into: targets)
+                        model.mcpServers = (try? model.mcpStore.loadServers()) ?? model.mcpServers
+                    },
+                    onCancel: {
+                        model.showBulkIngestSheet = false
+                        dismiss()
+                    },
+                    onComplete: {
+                        model.reloadMCPServers()
+                        model.refreshSkillAudit()
+                        model.showBulkIngestSheet = false
+                        dismiss()
+                    }
+                )
+            } else {
+                VStack(spacing: 0) {
+                    wizardHeader
 
-            if let error = model.errorBannerMessage {
-                InlineErrorBanner(message: error) { model.errorBannerMessage = nil }
-                    .padding(.horizontal, 22)
-                    .padding(.vertical, 8)
+                    if let error = model.errorBannerMessage {
+                        InlineErrorBanner(message: error) { model.errorBannerMessage = nil }
+                            .padding(.horizontal, 22)
+                            .padding(.vertical, 8)
+                            .background(RuneColors.canvas)
+                    }
+
+                    ZStack {
+                        if step == .add {
+                            addStepView
+                                .id("step-add")
+                                .transition(stepTransition)
+                        } else {
+                            reviewStepView
+                                .id("step-review")
+                                .transition(stepTransition)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
                     .background(RuneColors.canvas)
-            }
 
-            ZStack {
-                if step == .add {
-                    addStepView
-                        .id("step-add")
-                        .transition(stepTransition)
-                } else {
-                    reviewStepView
-                        .id("step-review")
-                        .transition(stepTransition)
+                    wizardFooter
                 }
+                .frame(width: 780, height: 560)
+                .background(RuneColors.canvas)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipped()
-            .background(RuneColors.canvas)
-
-            wizardFooter
         }
-        .frame(width: 780, height: 560)
-        .background(RuneColors.canvas)
         .onAppear {
             DispatchQueue.main.async {
-                if step == .add && inputTab == .paste {
+                if stagedSetupBundle == nil && step == .add && inputTab == .paste {
                     isPasteEditorFocused = true
                 }
+            }
+        }
+        .onChange(of: model.pendingIngestURLs) { _, updatedURLs in
+            guard !updatedURLs.isEmpty, stagedSetupBundle == nil else { return }
+            if let detected = Self.extractFirstSetupBundle(from: updatedURLs) {
+                stagedSetupBundle = detected
             }
         }
         .onDisappear {
@@ -1764,6 +1809,11 @@ struct BulkIngestSheet: View {
     }
 
     private func mergeStagedFiles(from urls: [URL]) {
+        if stagedSetupBundle == nil, let setupBundle = Self.extractFirstSetupBundle(from: urls) {
+            stagedSetupBundle = setupBundle
+            return
+        }
+
         let parsed = BulkIngestParser.parseFiles(at: urls)
         if !parsed.isEmpty {
             let existingIDs = Set(stagedFileCandidates.map(\.id))
@@ -1813,6 +1863,40 @@ struct BulkIngestSheet: View {
             }
         }
         return entries
+    }
+
+    private static func extractFirstSetupBundle(from urls: [URL]) -> RunePackBundle? {
+        let fm = FileManager.default
+        func inspect(_ fileURL: URL) -> RunePackBundle? {
+            let ext = fileURL.pathExtension.lowercased()
+            guard ext == RunePackBundle.fileExtension || ext == "json",
+                  let data = try? Data(contentsOf: fileURL),
+                  let bundle = try? PromptPackCodec.decode(data),
+                  SetupBundleBuilder.isSetupBundle(bundle) else {
+                return nil
+            }
+            return bundle
+        }
+
+        for url in urls {
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { continue }
+            if isDir.boolValue {
+                if let enumerator = fm.enumerator(at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
+                    for case let child as URL in enumerator {
+                        var childIsDir: ObjCBool = false
+                        if fm.fileExists(atPath: child.path, isDirectory: &childIsDir),
+                           !childIsDir.boolValue,
+                           let found = inspect(child) {
+                            return found
+                        }
+                    }
+                }
+            } else if let found = inspect(url) {
+                return found
+            }
+        }
+        return nil
     }
 
     private func loadFileURL(from provider: NSItemProvider) async -> URL? {

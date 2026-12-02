@@ -26,7 +26,16 @@ struct MenuBarPopoverView: View {
                         .tracking(-0.15)
                 }
                 Spacer()
-                Text("\(stats.onCount) \(stats.onCount == 1 ? "skill" : "skills") · ~\(stats.estimatedTokens.formatted()) tok")
+                let mcp = model.mcpStats
+                let headerReadout: String = {
+                    if mcp.enabledInClaudeCount > 0 {
+                        let skillPart = "\(stats.onCount) \(stats.onCount == 1 ? "skill" : "skills")"
+                        let mcpPart = "\(mcp.enabledInClaudeCount) \(mcp.enabledInClaudeCount == 1 ? "MCP" : "MCPs")"
+                        return "\(skillPart) + \(mcpPart) · ~\(model.combinedStartupTokens.formatted()) tok"
+                    }
+                    return "\(stats.onCount) \(stats.onCount == 1 ? "skill" : "skills") · ~\(stats.estimatedTokens.formatted()) tok"
+                }()
+                Text(headerReadout)
                     .font(.system(size: 11, design: .monospaced))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)

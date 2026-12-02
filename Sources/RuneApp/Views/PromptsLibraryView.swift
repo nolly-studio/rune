@@ -24,6 +24,20 @@ struct PromptsLibraryView: View {
         return false
     }
 
+    private var activeMountedVault: MountedVault? {
+        guard case .mountedVault(let vaultID) = model.section else { return nil }
+        return model.mountedVault(forID: vaultID)
+    }
+
+    private var activeMountedTeamSkills: [TeamSkillCandidate] {
+        guard let vault = activeMountedVault else { return [] }
+        return model.teamSkills(forMountedVaultID: vault.id)
+    }
+
+    private var isReadOnlyMountedSection: Bool {
+        activeMountedVault?.accessMode == .readOnly
+    }
+
     private var items: [PromptItem] {
         model.sortedFilteredPrompts
     }
@@ -91,10 +105,26 @@ struct PromptsLibraryView: View {
         case .tag:
             return "\(count) \(noun) with this tag"
         case .mountedVault(let vaultID):
-            if let vault = model.mountedVaults.first(where: { $0.id == vaultID }), vault.accessMode == .readOnly {
-                return "\(count) \(noun) · Read-only vault"
+            guard let vault = model.mountedVault(forID: vaultID) else {
+                return "\(count) \(noun) in mounted vault"
             }
-            return "\(count) \(noun) in mounted vault"
+            var parts = ["\(count) \(noun)"]
+            parts.append(vault.accessMode == .readOnly ? "Read-only" : "Read & write")
+            if let branch = vault.gitBranch, !branch.isEmpty {
+                parts.append(branch)
+            }
+            let state = model.syncState(forMountedVaultID: vaultID)
+            switch state {
+            case .syncing: parts.append("Syncing…")
+            case .upToDate: parts.append("Up to date")
+            case .dirtyLocal: parts.append("Local edits")
+            case .diverged: parts.append("Branch diverged")
+            case .missingOnDisk: parts.append("Missing on disk")
+            case .error: parts.append("Sync error")
+            case .localOnly: parts.append("Local folder")
+            case .idle: break
+            }
+            return parts.joined(separator: " · ")
         case .prompts, .skills, .mcps:
             let folders = model.allFolderPaths.count
             let total = model.prompts.count
@@ -123,6 +153,28 @@ struct PromptsLibraryView: View {
                             .padding(.top, 8)
                     }
 
+                    if let vault = activeMountedVault, let syncError = vault.lastSyncError, !syncError.isEmpty {
+                        HStack(spacing: 8) {
+                            VaultSyncDotView(state: model.syncState(forMountedVaultID: vault.id), size: 7)
+                            Text(syncError)
+                                .font(RuneType.rowMeta)
+                                .foregroundStyle(RuneColors.ink2)
+                                .lineLimit(2)
+                            Spacer(minLength: 8)
+                            if vault.isGitBacked {
+                                Button("Retry Sync") {
+                                    Task { await model.syncMountedVault(id: vault.id) }
+                                }
+                                .buttonStyle(RuneChipButtonStyle(height: 26, horizontalPadding: 10))
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(RuneColors.whisperSurface))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(RuneColors.line, lineWidth: 1))
+                        .padding(.top, 14)
+                    }
+
                     if !isLibraryEmpty, model.section == .prompts, !model.isSelectingPrompts, model.shouldShowCompanionCard {
                         CompanionSkillCard()
                             .padding(.top, 24)
@@ -130,6 +182,10 @@ struct PromptsLibraryView: View {
                     }
 
                     if isSectionEmpty {
+                        if !activeMountedTeamSkills.isEmpty {
+                            TeamSkillsSectionView(candidates: activeMountedTeamSkills)
+                                .padding(.top, 24)
+                        }
                         emptyState
 
                         // With nothing saved yet, writing the first prompt comes before connecting apps
@@ -139,6 +195,11 @@ struct PromptsLibraryView: View {
                         }
                     } else {
                         browser
+
+                        if query.isEmpty, !activeMountedTeamSkills.isEmpty {
+                            TeamSkillsSectionView(candidates: activeMountedTeamSkills)
+                                .padding(.top, 28)
+                        }
                     }
                 }
                 .frame(maxWidth: RuneMetrics.columnWidth - 48, alignment: .leading)
@@ -256,7 +317,7 @@ struct PromptsLibraryView: View {
                     model.clearPromptSelection()
                 }
                 .buttonStyle(RuneChipButtonStyle(isSelected: true, height: 30, horizontalPadding: 11))
-            } else if !items.isEmpty {
+            } else if !items.isEmpty && !isReadOnlyMountedSection {
                 Button {
                     model.selectedPromptIDs.removeAll()
                     model.isSelectingPrompts = true
@@ -367,18 +428,22 @@ struct PromptsLibraryView: View {
         let isSelected = model.selectedPromptIDs.contains(prompt.id)
         let usageRecord = model.usageRecords[prompt.id]
         let dragCount = (model.isSelectingPrompts && isSelected && selectedCount > 1) ? selectedCount : 1
+        let mountedVault = model.mountedVault(for: prompt)
+        let mountedSyncState = mountedVault.map { model.syncState(forMountedVaultID: $0.id) }
 
         return PromptRow(
             prompt: prompt,
             showsFolder: !isFolderSection,
             isCopied: copiedID == prompt.id,
-            isSelecting: model.isSelectingPrompts,
+            isSelecting: model.isSelectingPrompts && !prompt.isReadOnly,
             isSelected: isSelected,
             sortOrder: model.promptSortOrder,
             usageRecord: usageRecord,
             displayDate: effectiveDate(for: prompt),
+            mountedVault: mountedVault,
+            mountedSyncState: mountedSyncState,
             onPrimaryAction: {
-                if model.isSelectingPrompts {
+                if model.isSelectingPrompts && !prompt.isReadOnly {
                     model.togglePromptSelection(prompt.id)
                 } else {
                     model.openPrompt(prompt.id)
@@ -417,31 +482,45 @@ struct PromptsLibraryView: View {
                 )
             }
             Divider()
-            Button("Duplicate") { model.duplicatePrompt(prompt) }
-            Button(prompt.isFavorite ? "Unpin" : "Pin") { model.toggleFavorite(prompt) }
-            Divider()
-            Menu("Move to Folder") {
-                Button("Vault Root") {
-                    model.movePrompt(prompt.id, toFolder: "")
+            if prompt.isFromMountedVault {
+                Button("Copy to Personal Vault") {
+                    model.copyMountedPromptToPersonalVault(prompt)
                 }
-                .disabled(prompt.folder.isEmpty)
+                if !prompt.isReadOnly {
+                    Button(prompt.isFavorite ? "Unpin" : "Pin") { model.toggleFavorite(prompt) }
+                }
+                Divider()
+                Button("Share / Export…") {
+                    model.exportTarget = .prompt(prompt)
+                }
+                Button("Reveal in Finder") { model.revealInFinder(prompt.fileURL) }
+            } else {
+                Button("Duplicate") { model.duplicatePrompt(prompt) }
+                Button(prompt.isFavorite ? "Unpin" : "Pin") { model.toggleFavorite(prompt) }
+                Divider()
+                Menu("Move to Folder") {
+                    Button("Vault Root") {
+                        model.movePrompt(prompt.id, toFolder: "")
+                    }
+                    .disabled(prompt.folder.isEmpty)
 
-                if !model.allFolderPaths.isEmpty {
-                    Divider()
-                    ForEach(model.allFolderPaths, id: \.self) { folderPath in
-                        Button(folderPath) {
-                            model.movePrompt(prompt.id, toFolder: folderPath)
+                    if !model.allFolderPaths.isEmpty {
+                        Divider()
+                        ForEach(model.allFolderPaths, id: \.self) { folderPath in
+                            Button(folderPath) {
+                                model.movePrompt(prompt.id, toFolder: folderPath)
+                            }
+                            .disabled(prompt.folder == folderPath)
                         }
-                        .disabled(prompt.folder == folderPath)
                     }
                 }
+                Button("Share / Export…") {
+                    model.exportTarget = .prompt(prompt)
+                }
+                Button("Reveal in Finder") { model.revealInFinder(prompt.fileURL) }
+                Divider()
+                Button("Move to Trash", role: .destructive) { model.deletePrompt(prompt) }
             }
-            Button("Share / Export…") {
-                model.exportTarget = .prompt(prompt)
-            }
-            Button("Reveal in Finder") { model.revealInFinder(prompt.fileURL) }
-            Divider()
-            Button("Move to Trash", role: .destructive) { model.deletePrompt(prompt) }
         }
     }
 
@@ -624,6 +703,29 @@ struct PromptsLibraryView: View {
                     model.createNewPrompt(inFolder: folderPath)
                 }
                 .buttonStyle(RuneCTAButtonStyle(height: 36, horizontalPadding: 16))
+            }
+        } else if let vault = activeMountedVault {
+            let isMissing = model.syncState(forMountedVaultID: vault.id) == .missingOnDisk
+            RuneEmptyState(
+                artwork: .folder,
+                title: isMissing ? "“\(vault.name)” is not on this Mac" : "No prompts in “\(vault.name)” yet",
+                message: isMissing
+                    ? "The folder at \(vault.path) wasn’t found. Clone it here or update its path in vault settings."
+                    : "Markdown files placed in this mounted vault appear here automatically."
+            ) {
+                HStack(spacing: 8) {
+                    if !isMissing {
+                        Button("Reveal in Finder") {
+                            model.revealInFinder(vault.resolvedURL())
+                        }
+                        .buttonStyle(RunePillButtonStyle(height: 36, horizontalPadding: 16))
+                    }
+                    Button("Vault Settings…") {
+                        model.editingMountedVault = vault
+                        model.showMountedVaultSheet = true
+                    }
+                    .buttonStyle(RunePillButtonStyle(height: 36, horizontalPadding: 16))
+                }
             }
         } else {
             RuneEmptyState(
@@ -926,6 +1028,8 @@ private struct PromptRow: View {
     let sortOrder: PromptSortOrder
     let usageRecord: PromptUsageRecord?
     let displayDate: Date
+    let mountedVault: MountedVault?
+    let mountedSyncState: VaultSyncState?
     let onPrimaryAction: () -> Void
     let onCopy: () -> Void
     let onTogglePin: () -> Void
@@ -975,10 +1079,19 @@ private struct PromptRow: View {
                     PromptAvatar(sources: sources, title: prompt.title)
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(prompt.title)
-                            .font(RuneType.rowTitle)
-                            .foregroundStyle(RuneColors.ink)
-                            .lineLimit(1)
+                        HStack(spacing: 7) {
+                            Text(prompt.title)
+                                .font(RuneType.rowTitle)
+                                .foregroundStyle(RuneColors.ink)
+                                .lineLimit(1)
+                            if let mountedVault {
+                                VaultBadgeView(
+                                    vault: mountedVault,
+                                    syncState: mountedSyncState,
+                                    compact: true
+                                )
+                            }
+                        }
                         Text(meta)
                             .font(RuneType.rowMeta)
                             .monospacedDigit()
@@ -1013,13 +1126,15 @@ private struct PromptRow: View {
 
             if showsActions {
                 HStack(spacing: 4) {
-                    Button(action: onTogglePin) {
-                        Image(systemName: prompt.isFavorite ? "star.fill" : "star")
-                            .font(.system(size: 13.5, weight: .medium))
+                    if !prompt.isReadOnly {
+                        Button(action: onTogglePin) {
+                            Image(systemName: prompt.isFavorite ? "star.fill" : "star")
+                                .font(.system(size: 13.5, weight: .medium))
+                        }
+                        .buttonStyle(RuneGhostIconButtonStyle(size: 30, isActive: prompt.isFavorite))
+                        .help(prompt.isFavorite ? "Unpin" : "Pin")
+                        .accessibilityLabel(prompt.isFavorite ? "Unpin prompt" : "Pin prompt")
                     }
-                    .buttonStyle(RuneGhostIconButtonStyle(size: 30, isActive: prompt.isFavorite))
-                    .help(prompt.isFavorite ? "Unpin" : "Pin")
-                    .accessibilityLabel(prompt.isFavorite ? "Unpin prompt" : "Pin prompt")
 
                     Button(action: onCopy) {
                         HStack(spacing: 6) {

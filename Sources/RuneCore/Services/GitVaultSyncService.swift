@@ -560,6 +560,141 @@ public struct GitVaultSyncService: Sendable {
         #endif
     }
 
+    /// Synchronous counterpart to `syncRepository(at:)` for CLI / MCP commands running outside an async task.
+    /// Executes non-interactive `git fetch --prune` + `git pull --ff-only` with `GIT_TERMINAL_PROMPT=0`.
+    public func syncRepositoryBlocking(at url: URL) throws -> GitSyncResult {
+        #if os(macOS)
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else {
+            return .missingOnDisk
+        }
+
+        let dotGitURL = url.appendingPathComponent(".git")
+        guard fm.fileExists(atPath: dotGitURL.path) else {
+            return .localOnly
+        }
+
+        let quickTimeout = min(timeoutSeconds, 10.0)
+        let remotesResult = try runGitBlocking(
+            arguments: ["remote"],
+            currentDirectoryURL: url,
+            timeoutSeconds: quickTimeout
+        )
+        if remotesResult.exitCode != 0 {
+            return .localOnly
+        }
+        let configuredRemotes = remotesResult.stdout
+            .split(whereSeparator: \.isNewline)
+            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if configuredRemotes.isEmpty {
+            return .localOnly
+        }
+
+        let statusResult = try runGitBlocking(
+            arguments: ["status", "--porcelain"],
+            currentDirectoryURL: url,
+            timeoutSeconds: quickTimeout
+        )
+        if statusResult.exitCode == 0,
+           !statusResult.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return .dirtyWorkingTree
+        }
+
+        let beforeSHAResult = try runGitBlocking(
+            arguments: ["rev-parse", "--verify", "HEAD"],
+            currentDirectoryURL: url,
+            timeoutSeconds: quickTimeout
+        )
+        let beforeSHA: String? = beforeSHAResult.exitCode == 0
+            ? beforeSHAResult.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            : nil
+
+        let fetchResult: GitProcessOutput
+        do {
+            fetchResult = try runGitBlocking(
+                arguments: ["fetch", "--prune"],
+                currentDirectoryURL: url,
+                timeoutSeconds: timeoutSeconds
+            )
+        } catch GitVaultSyncError.timedOut(let seconds) {
+            return .networkError("Git fetch timed out after \(Int(seconds)) seconds.")
+        }
+
+        if fetchResult.exitCode != 0 {
+            let detail = Self.conciseErrorMessage(stdout: fetchResult.stdout, stderr: fetchResult.stderr)
+            if Self.isAuthFailure(detail) {
+                return .authFailed(detail)
+            }
+            return .networkError(detail)
+        }
+
+        let pullResult: GitProcessOutput
+        do {
+            pullResult = try runGitBlocking(
+                arguments: ["pull", "--ff-only"],
+                currentDirectoryURL: url,
+                timeoutSeconds: timeoutSeconds
+            )
+        } catch GitVaultSyncError.timedOut(let seconds) {
+            return .networkError("Git pull timed out after \(Int(seconds)) seconds.")
+        }
+
+        if pullResult.exitCode != 0 {
+            let detail = Self.conciseErrorMessage(stdout: pullResult.stdout, stderr: pullResult.stderr)
+            if Self.isDirtyFailure(detail) {
+                return .dirtyWorkingTree
+            }
+            if Self.isDivergedFailure(detail) {
+                return .divergedBranch
+            }
+            if Self.isAuthFailure(detail) {
+                return .authFailed(detail)
+            }
+            return .networkError(detail)
+        }
+
+        let afterSHAResult = try runGitBlocking(
+            arguments: ["rev-parse", "--verify", "HEAD"],
+            currentDirectoryURL: url,
+            timeoutSeconds: quickTimeout
+        )
+        let afterSHA: String? = afterSHAResult.exitCode == 0
+            ? afterSHAResult.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            : nil
+
+        if beforeSHA == afterSHA {
+            return .alreadyUpToDate
+        }
+
+        let commitsPulled: Int
+        if let beforeSHA, let afterSHA {
+            let countOut = try? runGitBlocking(
+                arguments: ["rev-list", "--count", "\(beforeSHA)..\(afterSHA)"],
+                currentDirectoryURL: url,
+                timeoutSeconds: quickTimeout
+            )
+            let parsed = countOut.flatMap { Int($0.stdout.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            commitsPulled = max(1, parsed ?? 1)
+        } else if afterSHA != nil {
+            let countOut = try? runGitBlocking(
+                arguments: ["rev-list", "--count", "HEAD"],
+                currentDirectoryURL: url,
+                timeoutSeconds: quickTimeout
+            )
+            let parsed = countOut.flatMap { Int($0.stdout.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            commitsPulled = max(1, parsed ?? 1)
+        } else {
+            commitsPulled = 1
+        }
+
+        return .updated(commitsPulled: commitsPulled)
+        #else
+        return .unsupportedPlatform
+        #endif
+    }
+
     // MARK: - Error Classification Helpers
 
     private static func conciseErrorMessage(stdout: String, stderr: String) -> String {

@@ -411,15 +411,15 @@ struct CLIProfileControlTests {
 
         let service = RuneVaultAgentService(vaultURL: vault, homeDirectory: home)
 
-        // 1. Default stubs fail cleanly when unwired
+        // 1. Unwired stubs fail cleanly when invoked explicitly
         #expect(throws: RuneControlError.notYetWired(feature: "MCP server manager")) {
-            _ = try service.listMCPs()
+            _ = try service.listMCPs(backends: .unwired)
         }
         #expect(throws: RuneControlError.notYetWired(feature: "Skill health audit")) {
-            _ = try service.auditSkills()
+            _ = try service.auditSkills(backends: .unwired)
         }
         #expect(throws: RuneControlError.notYetWired(feature: "Mounted vaults")) {
-            _ = try service.listVaults()
+            _ = try service.listVaults(backends: .unwired)
         }
 
         // 2. MCP list + harness filter + zero secret values
@@ -766,4 +766,102 @@ struct CLIProfileControlTests {
         #expect(delRes.stdout.contains("\"deletedName\" : \"Daily\""))
     }
     #endif
+
+    // MARK: - Live Default Backends Integration
+
+    @Test("Default live RuneControlBackends runs MCP, skill audit, vault list, and setup pack export against disk")
+    func liveDefaultBackendsEndToEnd() throws {
+        let root = try makeTempDir(prefix: "rune-live-backends")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let vault = root.appendingPathComponent("Vault", isDirectory: true)
+        let home = root.appendingPathComponent("Home", isDirectory: true)
+        let teamVault = root.appendingPathComponent("TeamVault", isDirectory: true)
+        try FileManager.default.createDirectory(at: vault, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: teamVault, withIntermediateDirectories: true)
+
+        try installTestSkill(
+            home: home,
+            folderName: "swift-architect",
+            description: "Design Swift 6 modules with strict Sendable boundaries and clean architecture."
+        )
+        // Seed an orphan override in Claude settings
+        try SkillStore(homeDirectory: home).setClaudeModes(["deleted-legacy-skill": .off])
+
+        // Seed a live MCP server with a secret env var in Claude Code
+        let mcpStore = MCPConfigStore(homeDirectory: home)
+        try mcpStore.saveServerDefinition(
+            MCPServerDefinition(
+                name: "github",
+                transport: .stdio,
+                command: "npx",
+                args: ["-y", "@modelcontextprotocol/server-github"],
+                env: ["GITHUB_TOKEN": "ghp_live_secret_987654"]
+            ),
+            into: .claudeCode
+        )
+
+        // Seed a primary prompt and a mounted team vault with 1 prompt
+        let vaultStore = PromptVaultStore(vaultURL: vault)
+        try vaultStore.ensureVaultReady(seedIfEmpty: false)
+        _ = try vaultStore.createPrompt(title: "Ship Checklist", folder: "Engineering", body: "Check {{release}}")
+
+        try "---\ntitle: Team RFC\n---\nDraft RFC for {{feature}}\n"
+            .write(to: teamVault.appendingPathComponent("rfc.md"), atomically: true, encoding: .utf8)
+        let mountedStore = MountedVaultStore(primaryVaultURL: vault, homeDirectory: home)
+        _ = try mountedStore.add(
+            MountedVault(id: "team-eng", name: "Team Eng", path: teamVault.path, accessMode: .readOnly)
+        )
+
+        // Exercise default live backends (no mocks!)
+        let service = RuneVaultAgentService(vaultURL: vault, homeDirectory: home)
+
+        // 1. Live MCP list is scrubbed and toggle works losslessly
+        let mcps = try service.listMCPs()
+        #expect(mcps.count == 1)
+        #expect(mcps[0].name == "github")
+        #expect(mcps[0].envKeys == ["GITHUB_TOKEN"])
+        #expect(mcps[0].secretEnvKeys == ["GITHUB_TOKEN"])
+
+        let savedProfile = try service.saveProfile(name: "Engineering", includeMCP: true)
+        #expect(savedProfile.includesMCP == true)
+        #expect(savedProfile.mcpStates?["github"]?["claude-code"] == true)
+
+        let toggledOff = try service.toggleMCP(server: "github", harness: .claudeCode, enabled: false)
+        #expect(toggledOff.enabled == false)
+        #expect(toggledOff.harnessStates["claude-code"] == MCPHarnessInstallState.disabledStashed.rawValue)
+
+        // Applying profile restores github MCP in Claude Code
+        let applied = try service.applyProfile(nameOrID: "Engineering")
+        #expect(applied.mcpApplied == true)
+        #expect(applied.mcpChanges.count == 1)
+        #expect(try service.listMCPs()[0].enabledHarnesses == ["claude-code"])
+
+        // 2. Live skill audit detects & prunes orphan override
+        let auditBefore = try service.auditSkills()
+        #expect(auditBefore.findings.contains(where: { $0.category == .orphanOverride }))
+        let auditPruned = try service.auditSkills(fixOrphans: true)
+        #expect(auditPruned.prunedOrphanOverrides == ["deleted-legacy-skill"])
+        #expect(!auditPruned.findings.contains(where: { $0.category == .orphanOverride }))
+
+        // 3. Live mounted vault list reports team vault & prompt count
+        let vaults = try service.listVaults()
+        #expect(vaults.count == 1)
+        #expect(vaults[0].id == "team-eng")
+        #expect(vaults[0].promptCount == 1)
+
+        // 4. Live setup pack export scrubs raw MCP secrets completely
+        let outURL = root.appendingPathComponent("engineering.runepack")
+        let exported = try service.exportProfilePack(
+            nameOrID: "Engineering",
+            outputURL: outURL,
+            folderFilter: "Engineering",
+            includeMCP: true
+        )
+        #expect(exported.bundleVersion == 2)
+        #expect(exported.mcpServerCount == 1)
+        let rawBytes = try String(contentsOf: outURL, encoding: .utf8)
+        #expect(!rawBytes.contains("ghp_live_secret_987654"))
+        #expect(rawBytes.contains("${GITHUB_TOKEN}"))
+    }
 }

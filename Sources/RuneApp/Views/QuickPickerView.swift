@@ -31,7 +31,7 @@ struct QuickPickerView: View {
     private var matchingPrompts: [PromptItem] {
         Array(
             SearchEngine.filterPrompts(
-                model.prompts,
+                model.allPrompts,
                 query: query,
                 sort: .recentlyUsed,
                 usage: model.usageRecords
@@ -181,6 +181,12 @@ struct QuickPickerView: View {
                                                         .font(.system(size: 12.5, weight: .medium))
                                                         .foregroundStyle(RuneColors.inkPrimary)
                                                         .lineLimit(1)
+                                                    if let mountedVault = model.mountedVault(for: prompt) {
+                                                        VaultBadgeView(
+                                                            vault: mountedVault,
+                                                            compact: true
+                                                        )
+                                                    }
                                                     if prompt.isFavorite {
                                                         Image(systemName: "star.fill")
                                                             .font(.system(size: 8.5))

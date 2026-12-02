@@ -122,7 +122,276 @@ public struct RuneControlBackends: Sendable {
         self.exportSetupBundle = exportSetupBundle
     }
 
-    public static let `default` = RuneControlBackends()
+    public static let unwired = RuneControlBackends()
+
+    /// Live production backends bound directly to `MCPConfigStore`, `SkillHealthAuditor`,
+    /// `MountedVaultStore`, `MultiVaultPromptLoader`, `GitVaultSyncService`, and `SetupBundleBuilder`.
+    public static let live = RuneControlBackends(
+        loadMCPs: { homeDirectory in
+            try MCPConfigStore(homeDirectory: homeDirectory).loadServers()
+        },
+        toggleMCP: { homeDirectory, serverName, harnesses, enabled in
+            let store = MCPConfigStore(homeDirectory: homeDirectory)
+            let existing = try store.loadServers()
+            guard let matched = existing.first(where: { $0.name == serverName })
+                ?? existing.first(where: { $0.name.caseInsensitiveCompare(serverName) == .orderedSame }) else {
+                throw RuneControlError.mcpServerNotFound(serverName)
+            }
+            for harness in harnesses {
+                try store.setServerEnabled(matched.name, in: harness, enabled: enabled)
+            }
+            let refreshedList = try store.loadServers()
+            let refreshed = refreshedList.first(where: { $0.name == matched.name })
+            var stateMap: [String: String] = [:]
+            if let refreshed {
+                for (harness, state) in refreshed.harnessStates {
+                    stateMap[harness.rawValue] = state.rawValue
+                }
+            } else {
+                for harness in harnesses {
+                    stateMap[harness.rawValue] = (enabled ? MCPHarnessInstallState.enabled : .disabledStashed).rawValue
+                }
+            }
+            return RuneVaultAgentService.MCPToggleResultDTO(
+                server: matched.name,
+                enabled: enabled,
+                harnesses: harnesses.map(\.rawValue),
+                harnessStates: stateMap
+            )
+        },
+        applyMCPStates: { homeDirectory, states in
+            let store = MCPConfigStore(homeDirectory: homeDirectory)
+            let result = try store.applyMCPStates(states)
+            return result.missingServers
+        },
+        auditSkills: { homeDirectory, skills in
+            let skillStore = SkillStore(homeDirectory: homeDirectory)
+            return SkillHealthAuditor.audit(skills: skills, skillStore: skillStore)
+        },
+        pruneOrphanOverrides: { homeDirectory in
+            let skillStore = SkillStore(homeDirectory: homeDirectory)
+            let skills = try skillStore.loadSkills()
+            let installedClaudeNames = Set(skills.filter(\.isInClaude).map(\.name))
+            let orphanNames = skillStore.readClaudeSkillOverrides().keys
+                .filter { !installedClaudeNames.contains($0) }
+                .sorted()
+            if !orphanNames.isEmpty {
+                _ = try SkillHealthAuditor.pruneOrphanOverrides(names: orphanNames, in: skillStore)
+            }
+            return orphanNames
+        },
+        listMountedVaults: { vaultURL, homeDirectory in
+            let store = MountedVaultStore(primaryVaultURL: vaultURL, homeDirectory: homeDirectory)
+            let payload = store.load()
+            let loader = MultiVaultPromptLoader()
+            let gitService = GitVaultSyncService()
+            let skillStore = SkillStore(homeDirectory: homeDirectory)
+            let fm = FileManager.default
+
+            return payload.vaults.map { vault in
+                let resolvedURL = vault.resolvedURL(homeDirectory: homeDirectory)
+                var isDir: ObjCBool = false
+                let exists = fm.fileExists(atPath: resolvedURL.path, isDirectory: &isDir) && isDir.boolValue
+
+                let syncState: VaultSyncState
+                let branch: String?
+                let remoteURL: String?
+                if !exists {
+                    syncState = .missingOnDisk
+                    branch = vault.gitBranch
+                    remoteURL = vault.gitRemoteURL
+                } else {
+                    let info = gitService.inspectRepository(at: resolvedURL)
+                    branch = info.branch ?? vault.gitBranch
+                    remoteURL = info.remoteURL ?? vault.gitRemoteURL
+                    if !info.isGitRepository || remoteURL == nil {
+                        syncState = .localOnly
+                    } else if info.isDirty {
+                        syncState = .dirtyLocal
+                    } else if vault.lastSyncError != nil {
+                        syncState = .error
+                    } else if vault.lastSyncedAt != nil {
+                        syncState = .upToDate
+                    } else {
+                        syncState = .idle
+                    }
+                }
+
+                let prompts = exists ? loader.loadPrompts(from: vault, homeDirectory: homeDirectory) : []
+                let teamSkills = (exists && vault.includeTeamSkills)
+                    ? loader.loadTeamSkills(from: vault, installedSkillStore: skillStore, homeDirectory: homeDirectory)
+                    : []
+
+                return RuneVaultAgentService.MountedVaultSummaryDTO(
+                    id: vault.id,
+                    name: vault.name,
+                    path: vault.path,
+                    resolvedPath: resolvedURL.path,
+                    accessMode: vault.accessMode.rawValue,
+                    isEnabled: vault.isEnabled,
+                    includeTeamSkills: vault.includeTeamSkills,
+                    gitRemoteURL: remoteURL,
+                    gitBranch: branch,
+                    autoSyncOnLaunch: vault.autoSyncOnLaunch,
+                    syncState: syncState.rawValue,
+                    promptCount: prompts.count,
+                    teamSkillCount: teamSkills.count,
+                    lastSyncedAt: vault.lastSyncedAt,
+                    lastSyncError: vault.lastSyncError
+                )
+            }
+        },
+        syncMountedVault: { vaultURL, homeDirectory, idOrName in
+            let store = MountedVaultStore(primaryVaultURL: vaultURL, homeDirectory: homeDirectory)
+            var payload = store.load()
+            let gitService = GitVaultSyncService()
+
+            let targetIndices: [Int]
+            if let idOrName {
+                let query = idOrName.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let exactID = payload.vaults.firstIndex(where: { $0.id == query }) {
+                    targetIndices = [exactID]
+                } else if let exactName = payload.vaults.firstIndex(where: {
+                    $0.name.caseInsensitiveCompare(query) == .orderedSame
+                }) {
+                    targetIndices = [exactName]
+                } else {
+                    let lowered = query.lowercased()
+                    let prefixMatches = payload.vaults.indices.filter { idx in
+                        payload.vaults[idx].id.lowercased().hasPrefix(lowered)
+                            || payload.vaults[idx].name.lowercased().hasPrefix(lowered)
+                    }
+                    if prefixMatches.count == 1 {
+                        targetIndices = prefixMatches
+                    } else {
+                        throw RuneControlError.vaultNotFound(query)
+                    }
+                }
+            } else {
+                targetIndices = payload.vaults.indices.filter { payload.vaults[$0].isEnabled }
+            }
+
+            var results: [RuneVaultAgentService.VaultSyncResultDTO] = []
+            var registryDirty = false
+
+            for idx in targetIndices {
+                let vault = payload.vaults[idx]
+                let resolvedURL = vault.resolvedURL(homeDirectory: homeDirectory)
+                let outcome = try gitService.syncRepositoryBlocking(at: resolvedURL)
+                let now = Date()
+
+                let status: String
+                let commitsPulled: Int
+                let message: String
+                var syncedAt: Date? = vault.lastSyncedAt
+
+                switch outcome {
+                case .updated(let count):
+                    status = "updated"
+                    commitsPulled = count
+                    message = "Pulled \(count) \(count == 1 ? "commit" : "commits")."
+                    syncedAt = now
+                    payload.vaults[idx].lastSyncedAt = now
+                    payload.vaults[idx].lastSyncError = nil
+                    registryDirty = true
+                case .alreadyUpToDate:
+                    status = "upToDate"
+                    commitsPulled = 0
+                    message = "Already up to date."
+                    syncedAt = now
+                    payload.vaults[idx].lastSyncedAt = now
+                    payload.vaults[idx].lastSyncError = nil
+                    registryDirty = true
+                case .dirtyWorkingTree:
+                    status = "dirtyLocal"
+                    commitsPulled = 0
+                    message = outcome.errorMessage ?? "Working tree has uncommitted changes."
+                    payload.vaults[idx].lastSyncError = message
+                    registryDirty = true
+                case .divergedBranch:
+                    status = "diverged"
+                    commitsPulled = 0
+                    message = outcome.errorMessage ?? "Local branch has diverged from remote."
+                    payload.vaults[idx].lastSyncError = message
+                    registryDirty = true
+                case .missingOnDisk:
+                    status = "missingOnDisk"
+                    commitsPulled = 0
+                    message = outcome.errorMessage ?? "Vault folder was not found on disk."
+                    payload.vaults[idx].lastSyncError = message
+                    registryDirty = true
+                case .localOnly:
+                    status = "localOnly"
+                    commitsPulled = 0
+                    message = "Local folder (no Git remote configured)."
+                case .authFailed(let detail):
+                    status = "authFailed"
+                    commitsPulled = 0
+                    message = outcome.errorMessage ?? detail
+                    payload.vaults[idx].lastSyncError = message
+                    registryDirty = true
+                case .networkError(let detail):
+                    status = "networkError"
+                    commitsPulled = 0
+                    message = outcome.errorMessage ?? detail
+                    payload.vaults[idx].lastSyncError = message
+                    registryDirty = true
+                case .unsupportedPlatform:
+                    status = "unsupportedPlatform"
+                    commitsPulled = 0
+                    message = outcome.errorMessage ?? "Git vault syncing is only available on macOS."
+                }
+
+                results.append(
+                    RuneVaultAgentService.VaultSyncResultDTO(
+                        vaultID: vault.id,
+                        vaultName: vault.name,
+                        status: status,
+                        commitsPulled: commitsPulled,
+                        message: message,
+                        syncedAt: syncedAt
+                    )
+                )
+            }
+
+            if registryDirty {
+                try? store.save(payload)
+            }
+
+            return results
+        },
+        exportSetupBundle: { request in
+            let selectedSkills = request.skills.filter { skill in
+                request.profile.mode(forSkillNamed: skill.name) != .off
+            }
+            let selectedMCPs: [MCPServerRecord]
+            if request.includeMCP {
+                if let mcpStates = request.profile.mcpStates {
+                    let referencedNames = Set(mcpStates.keys)
+                    let matching = request.mcpServers.filter { referencedNames.contains($0.name) }
+                    selectedMCPs = matching.isEmpty ? request.mcpServers.filter(\.isEnabledAnywhere) : matching
+                } else {
+                    selectedMCPs = request.mcpServers.filter(\.isEnabledAnywhere)
+                }
+            } else {
+                selectedMCPs = []
+            }
+
+            let options = SetupBundleExportOptions(
+                name: request.profile.name,
+                description: "Setup bundle exported from Rune",
+                author: nil,
+                profile: request.profile,
+                skills: selectedSkills,
+                prompts: request.prompts,
+                mcpServers: selectedMCPs,
+                includeMCPTemplates: request.includeMCP
+            )
+            return SetupBundleBuilder.buildBundle(options: options)
+        }
+    )
+
+    public static let `default` = RuneControlBackends.live
 }
 
 extension RuneVaultAgentService {

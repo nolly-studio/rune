@@ -49,9 +49,14 @@ final class RuneAppCoordinator {
     }
 
     func startDirectoryWatcher() {
+        let mountedURLs = model.mountedVaults
+            .filter(\.isEnabled)
+            .map { $0.resolvedURL() }
         directoryWatcher.start(
             vaultURL: model.vaultStore.vaultURL,
             skillStore: model.skillStore,
+            mcpStore: model.mcpStore,
+            mountedVaultURLs: mountedURLs,
             shouldSuppress: { [weak self] in self?.model.shouldSuppressDiskWatcher ?? false },
             onChange: { [weak self] scope in
                 self?.model.handleExternalDiskChange(scope)
@@ -240,6 +245,12 @@ struct RuneApp: App {
                     model.go(to: .pinned)
                 }
                 .keyboardShortcut("3", modifiers: .command)
+
+                Button("MCP Servers") {
+                    coordinator.activateMainWindow()
+                    model.go(to: .mcps)
+                }
+                .keyboardShortcut("4", modifiers: .command)
 
                 Divider()
 

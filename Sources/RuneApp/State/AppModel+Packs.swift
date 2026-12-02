@@ -117,45 +117,17 @@ extension AppModel {
                 author: nil
             )
         case .setupBundle(let profile, let skills, let items, let mcpServers):
-            let base = PromptPackCodec.makeBundle(
-                prompts: items,
-                skills: skills,
+            let options = SetupBundleExportOptions(
                 name: profile.name,
                 description: "Setup bundle exported from Rune",
-                author: nil
+                author: nil,
+                profile: profile,
+                skills: skills,
+                prompts: items,
+                mcpServers: mcpServers,
+                includeMCPTemplates: !mcpServers.isEmpty
             )
-            let profileEntry = RunePackBundle.ProfileEntry(
-                name: profile.name,
-                modes: profile.modes,
-                defaultUnlistedMode: profile.defaultUnlistedMode,
-                mcpStates: profile.mcpStates
-            )
-            let mcpEntries = mcpServers.map { server in
-                let placeholders = Dictionary(
-                    uniqueKeysWithValues: server.envKeys.map { ($0, SecretScrubber.placeholder(forKey: $0)) }
-                )
-                return RunePackBundle.MCPServerEntry(
-                    name: server.name,
-                    transport: server.transport,
-                    command: server.command,
-                    args: server.args,
-                    url: server.url,
-                    envPlaceholders: placeholders,
-                    harnesses: server.enabledHarnesses.map(\.rawValue)
-                )
-            }
-            return RunePackBundle(
-                version: RunePackBundle.currentVersion,
-                kind: .setup,
-                name: base.name,
-                description: base.description,
-                author: base.author,
-                createdAt: base.createdAt,
-                prompts: base.prompts,
-                skills: base.skills,
-                profile: profileEntry,
-                mcpServers: mcpEntries
-            )
+            return SetupBundleBuilder.buildBundle(options: options)
         }
     }
 
@@ -187,18 +159,9 @@ extension AppModel {
             snippet = PromptPackCodec.formatForChatShare(prompts: items, title: folder)
         case .skill(let skill):
             snippet = PromptPackCodec.formatForChatShare(skill: skill)
-        case .setupBundle(let profile, let skills, let items, let mcpServers):
-            var lines: [String] = ["## \(profile.name) Setup"]
-            if !skills.isEmpty {
-                lines.append("**Skills (\(skills.count)):** " + skills.map(\.name).joined(separator: ", "))
-            }
-            if !items.isEmpty {
-                lines.append("**Prompts (\(items.count)):** " + items.map(\.title).joined(separator: ", "))
-            }
-            if !mcpServers.isEmpty {
-                lines.append("**MCP Servers (\(mcpServers.count)):** " + mcpServers.map(\.name).joined(separator: ", "))
-            }
-            snippet = lines.joined(separator: "\n")
+        case .setupBundle:
+            let bundle = makeRunePackBundle(for: target)
+            snippet = SetupBundleBuilder.formatSetupSummaryForShare(bundle: bundle)
         }
 
         guard !snippet.isEmpty else {

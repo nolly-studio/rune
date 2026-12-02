@@ -48,6 +48,38 @@ public enum MCPHarness: String, CaseIterable, Codable, CodingKeyRepresentable, H
         case .gemini: return "sparkle"
         }
     }
+
+    /// Relative path under the user's home directory where this harness stores MCP server config.
+    public var relativeConfigPath: String {
+        switch self {
+        case .claudeDesktop: return "Library/Application Support/Claude/claude_desktop_config.json"
+        case .claudeCode: return ".claude.json"
+        case .cursor: return ".cursor/mcp.json"
+        case .codex: return ".codex/config.toml"
+        case .gemini: return ".gemini/settings.json"
+        }
+    }
+
+    public var displayConfigPath: String {
+        "~/" + relativeConfigPath
+    }
+
+    public var configFileName: String {
+        (relativeConfigPath as NSString).lastPathComponent
+    }
+
+    public var isTOML: Bool {
+        self == .codex
+    }
+
+    public var agentRuntime: AgentRuntime {
+        switch self {
+        case .claudeDesktop, .claudeCode: return .claude
+        case .cursor: return .cursor
+        case .codex: return .codex
+        case .gemini: return .gemini
+        }
+    }
 }
 
 public enum MCPTransportKind: String, Codable, Equatable, Hashable, Sendable {
@@ -132,6 +164,51 @@ public struct MCPServerRecord: Identifiable, Codable, Equatable, Hashable, Senda
     public var enabledHarnesses: [MCPHarness] {
         MCPHarness.allCases.filter { isEnabled(in: $0) }
     }
+
+    public var configuredHarnesses: [MCPHarness] {
+        MCPHarness.allCases.filter { (harnessStates[$0] ?? .notConfigured) != .notConfigured }
+    }
+
+    public var stashedHarnesses: [MCPHarness] {
+        MCPHarness.allCases.filter { harnessStates[$0] == .disabledStashed }
+    }
+
+    public func state(in harness: MCPHarness) -> MCPHarnessInstallState {
+        harnessStates[harness] ?? .notConfigured
+    }
+
+    public var endpointSummary: String {
+        if let command, !command.isEmpty {
+            return ([command] + args).joined(separator: " ")
+        }
+        return url ?? ""
+    }
+
+    public var tokenBadgeText: String {
+        if let tools = measuredToolCount {
+            return "\(tools) \(tools == 1 ? "tool" : "tools") · \(estimatedTokens.formatted()) tok"
+        }
+        return "~\(estimatedTokens.formatted()) tok"
+    }
+
+    /// Snapshots current per-server, per-harness enablement for configured harnesses so Skill Profiles
+    /// can capture and restore MCP states cleanly.
+    public static func currentStatesSnapshot(from servers: [MCPServerRecord]) -> [String: [String: Bool]] {
+        var result: [String: [String: Bool]] = [:]
+        for server in servers {
+            var harnessMap: [String: Bool] = [:]
+            for harness in MCPHarness.allCases {
+                let state = server.state(in: harness)
+                if state != .notConfigured {
+                    harnessMap[harness.rawValue] = state.isEnabled
+                }
+            }
+            if !harnessMap.isEmpty {
+                result[server.name] = harnessMap
+            }
+        }
+        return result
+    }
 }
 
 public struct MCPStats: Equatable, Sendable {
@@ -163,6 +240,194 @@ public struct MCPStats: Equatable, Sendable {
             estimatedClaudeTokens: tokens,
             loadBand: ContextLoadBand.forTotalTokens(tokens)
         )
+    }
+
+    public static func compute(from servers: [MCPServerRecord], in harness: MCPHarness) -> MCPStats {
+        let configured = servers.filter { $0.state(in: harness) != .notConfigured }
+        let enabled = configured.filter { $0.isEnabled(in: harness) }
+        let tokens = enabled.reduce(0) { $0 + max(0, $1.estimatedTokens) }
+        return MCPStats(
+            totalServers: configured.count,
+            enabledInClaudeCount: enabled.count,
+            estimatedClaudeTokens: tokens,
+            loadBand: ContextLoadBand.forTotalTokens(tokens)
+        )
+    }
+}
+
+/// Full local server configuration used for reading, editing, cloning across harnesses, and local click-to-reveal.
+/// Unlike `MCPServerRecord`, this struct can hold raw environment values and HTTP headers — never export it unscrubbed.
+public struct MCPServerDefinition: Codable, Equatable, Hashable, Sendable {
+    public var name: String
+    public var transport: MCPTransportKind
+    public var command: String?
+    public var args: [String]
+    public var url: String?
+    public var env: [String: String]
+    public var headers: [String: String]
+    public var cwd: String?
+
+    public init(
+        name: String,
+        transport: MCPTransportKind = .stdio,
+        command: String? = nil,
+        args: [String] = [],
+        url: String? = nil,
+        env: [String: String] = [:],
+        headers: [String: String] = [:],
+        cwd: String? = nil
+    ) {
+        self.name = name
+        self.transport = transport
+        self.command = command
+        self.args = args
+        self.url = url
+        self.env = env
+        self.headers = headers
+        self.cwd = cwd
+    }
+
+    /// Stable, secret-free cache key based strictly on transport, command, args, and URL.
+    public var fingerprint: String {
+        var components: [String] = [transport.rawValue]
+        if let command, !command.isEmpty {
+            components.append("cmd:\(command)")
+        }
+        if !args.isEmpty {
+            components.append("args:\(args.joined(separator: "\u{1F}"))")
+        }
+        if let url, !url.isEmpty {
+            components.append("url:\(url)")
+        }
+        let canonical = components.joined(separator: "\u{1E}")
+        return Self.fnv1aHex(canonical)
+    }
+
+    public var displayEndpointSummary: String {
+        if let command, !command.isEmpty {
+            return ([command] + args).joined(separator: " ")
+        }
+        return url ?? ""
+    }
+
+    public static func inferTransport(
+        explicitType: String? = nil,
+        command: String?,
+        url: String?,
+        usedHTTPURLKey: Bool = false
+    ) -> MCPTransportKind {
+        if let rawType = explicitType?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !rawType.isEmpty {
+            switch rawType {
+            case "stdio":
+                return .stdio
+            case "sse":
+                return .sse
+            case "http", "streamable-http", "streamable_http", "streamablehttp":
+                return .http
+            default:
+                break
+            }
+        }
+        if let command, !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return .stdio
+        }
+        if usedHTTPURLKey {
+            return .http
+        }
+        if let url, !url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let parsed = URL(string: trimmed) {
+                if parsed.path.lowercased().hasSuffix("/sse") {
+                    return .sse
+                }
+            } else if trimmed.lowercased().hasSuffix("/sse") {
+                return .sse
+            }
+            return .http
+        }
+        return .unknown
+    }
+
+    private static func fnv1aHex(_ input: String) -> String {
+        // Dual 64-bit FNV-1a (forward + reversed salt) gives a deterministic 128-bit hex key with zero external deps.
+        let prime: UInt64 = 1099511628211
+        var h1: UInt64 = 14695981039346656037
+        var h2: UInt64 = 14695981039346656037 ^ 0x9E3779B97F4A7C15
+        let bytes = Array(input.utf8)
+        for byte in bytes {
+            h1 ^= UInt64(byte)
+            h1 &*= prime
+        }
+        for byte in bytes.reversed() {
+            h2 ^= UInt64(byte)
+            h2 &*= prime
+        }
+        let s1 = String(h1, radix: 16)
+        let s2 = String(h2, radix: 16)
+        let p1 = String(repeating: "0", count: max(0, 16 - s1.count)) + s1
+        let p2 = String(repeating: "0", count: max(0, 16 - s2.count)) + s2
+        return p1 + p2
+    }
+}
+
+public struct MCPMeasuredMetrics: Codable, Equatable, Hashable, Sendable {
+    public let serverName: String
+    public let fingerprint: String
+    public let toolCount: Int
+    public let toolNames: [String]
+    public let schemaCharCount: Int
+    public let estimatedTokens: Int
+    public let measuredAt: Date
+
+    public init(
+        serverName: String,
+        fingerprint: String,
+        toolCount: Int,
+        toolNames: [String],
+        schemaCharCount: Int,
+        estimatedTokens: Int,
+        measuredAt: Date = Date()
+    ) {
+        self.serverName = serverName
+        self.fingerprint = fingerprint
+        self.toolCount = toolCount
+        self.toolNames = toolNames
+        self.schemaCharCount = schemaCharCount
+        self.estimatedTokens = estimatedTokens
+        self.measuredAt = measuredAt
+    }
+}
+
+public struct MCPProfileApplyChange: Equatable, Hashable, Sendable {
+    public let serverName: String
+    public let harness: MCPHarness
+    public let previousEnabled: Bool
+    public let newEnabled: Bool
+
+    public init(serverName: String, harness: MCPHarness, previousEnabled: Bool, newEnabled: Bool) {
+        self.serverName = serverName
+        self.harness = harness
+        self.previousEnabled = previousEnabled
+        self.newEnabled = newEnabled
+    }
+}
+
+public struct MCPProfileApplyResult: Equatable, Sendable {
+    public let previousStates: [String: [String: Bool]]
+    public let appliedChanges: [MCPProfileApplyChange]
+    public let missingServers: [String]
+    public let warnings: [String]
+
+    public init(
+        previousStates: [String: [String: Bool]],
+        appliedChanges: [MCPProfileApplyChange],
+        missingServers: [String],
+        warnings: [String]
+    ) {
+        self.previousStates = previousStates
+        self.appliedChanges = appliedChanges
+        self.missingServers = missingServers
+        self.warnings = warnings
     }
 }
 

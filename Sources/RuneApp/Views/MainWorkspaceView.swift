@@ -12,6 +12,7 @@ struct MainWorkspaceView: View {
 
     @FocusState private var isProfileNameFocused: Bool
     @State private var newProfileName = ""
+    @State private var includeMCPInNewProfile = true
     @State private var isPromptDropTargeted = false
 
     private var showsRail: Bool {
@@ -98,6 +99,24 @@ struct MainWorkspaceView: View {
             ExportShareSheet(target: target)
                 .environment(model)
         }
+        .sheet(isPresented: $model.showSkillAuditSheet) {
+            SkillAuditSheet()
+                .environment(model)
+        }
+        .sheet(isPresented: $model.showMountedVaultSheet, onDismiss: {
+            model.editingMountedVault = nil
+        }) {
+            MountedVaultSheet(existingVault: model.editingMountedVault)
+                .environment(model)
+        }
+        .sheet(item: $model.pendingSetupBundleProfile) { profile in
+            SetupBundleExportSheet(profile: profile)
+                .environment(model)
+        }
+        .sheet(isPresented: $model.showAddMCPSheet) {
+            MCPServerEditorSheet()
+                .environment(model)
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refreshInstalledHarnesses()
         }
@@ -111,6 +130,8 @@ struct MainWorkspaceView: View {
             PromptFocusView(prompt: prompt)
         } else if let skill = model.focusedSkill {
             SkillFocusView(skill: skill)
+        } else if let server = model.focusedMCPServer {
+            MCPServerFocusView(server: server)
         } else {
             library
                 .toolbar { libraryToolbar }
@@ -121,6 +142,8 @@ struct MainWorkspaceView: View {
     private var library: some View {
         if model.section == .skills {
             SkillsLibraryView()
+        } else if model.section == .mcps {
+            MCPLibraryView()
         } else {
             PromptsLibraryView()
         }
@@ -162,12 +185,86 @@ struct MainWorkspaceView: View {
                             model.openSkillBuilder()
                         }
                         Divider()
+                        Button("Run Health Audit…") {
+                            model.openSkillAudit()
+                        }
                         Button("Check for Updates") {
                             Task {
                                 await model.checkSkillUpdates()
                             }
                         }
                         .disabled(model.isCheckingSkillUpdates)
+                    }
+                } else if model.section == .mcps {
+                    RuneSplitPillButton(help: "Add an MCP server", menuHelp: "More MCP actions") {
+                        model.openAddMCPSheet()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 11.5, weight: .semibold))
+                            Text("Add MCP")
+                        }
+                    } menu: {
+                        Button("Add MCP Server…") {
+                            model.openAddMCPSheet()
+                        }
+                        Button("Add Rune MCP Server") {
+                            model.installRuneMCPServerPreset()
+                        }
+                        Divider()
+                        Button("Refresh") {
+                            model.reloadMCPServers()
+                            model.showToast("Refreshed MCP servers")
+                        }
+                    }
+                } else if case .mountedVault(let vaultID) = model.section,
+                          let vault = model.mountedVault(forID: vaultID) {
+                    let isSyncing = model.syncState(forMountedVaultID: vault.id) == .syncing
+                    if vault.isGitBacked {
+                        RuneSplitPillButton(help: "Sync mounted Git vault", menuHelp: "Mounted vault actions") {
+                            Task { await model.syncMountedVault(id: vault.id) }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                Text(isSyncing ? "Syncing…" : "Sync")
+                            }
+                        } menu: {
+                            Button("Sync Now") {
+                                Task { await model.syncMountedVault(id: vault.id) }
+                            }
+                            .disabled(isSyncing)
+                            Button("Reveal in Finder") {
+                                model.revealInFinder(vault.resolvedURL())
+                            }
+                            Button("Vault Settings…") {
+                                model.editingMountedVault = vault
+                                model.showMountedVaultSheet = true
+                            }
+                        }
+                        .disabled(isSyncing)
+                    } else {
+                        RuneSplitPillButton(help: "Reveal mounted vault in Finder", menuHelp: "Mounted vault actions") {
+                            model.revealInFinder(vault.resolvedURL())
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "folder")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                Text("Reveal")
+                            }
+                        } menu: {
+                            Button("Reveal in Finder") {
+                                model.revealInFinder(vault.resolvedURL())
+                            }
+                            Button("Vault Settings…") {
+                                model.editingMountedVault = vault
+                                model.showMountedVaultSheet = true
+                            }
+                            Button("Reload Prompts") {
+                                model.loadMountedVaults()
+                                model.showToast("Reloaded “\(vault.name)”")
+                            }
+                        }
                     }
                 } else {
                     RuneSplitPillButton(help: "New prompt (⌘N)", menuHelp: "More ways to add prompts") {
@@ -289,6 +386,21 @@ struct MainWorkspaceView: View {
             }
             .padding(.top, 20)
 
+            if !model.mcpServers.isEmpty {
+                Toggle(isOn: $includeMCPInNewProfile) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Include current MCP server toggles")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(RuneColors.ink)
+                        Text("Captures \(model.enabledMCPServerCount) active of \(model.mcpServers.count) configured MCP \(model.mcpServers.count == 1 ? "server" : "servers").")
+                            .font(RuneType.caption)
+                            .foregroundStyle(RuneColors.ink3)
+                    }
+                }
+                .toggleStyle(.checkbox)
+                .padding(.top, 14)
+            }
+
             HStack(spacing: 8) {
                 Spacer()
                 Button("Cancel") {
@@ -311,6 +423,7 @@ struct MainWorkspaceView: View {
         .background(RuneColors.paper)
         .onAppear {
             newProfileName = ""
+            includeMCPInNewProfile = !model.mcpServers.isEmpty
             DispatchQueue.main.async {
                 isProfileNameFocused = true
             }
@@ -318,7 +431,7 @@ struct MainWorkspaceView: View {
     }
 
     private func commitProfile() {
-        model.saveCurrentAsProfile(name: newProfileName)
+        model.saveCurrentAsProfile(name: newProfileName, includeMCP: includeMCPInNewProfile)
         model.showNewProfileSheet = false
     }
 

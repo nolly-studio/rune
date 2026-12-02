@@ -73,9 +73,11 @@ struct PromptFocusView: View {
             Group {
                 Button("") { handleEscape() }
                     .keyboardShortcut(.cancelAction)
-                Button("") { persistNow(silent: false) }
-                    .keyboardShortcut("s", modifiers: .command)
-                if isEditing {
+                if !prompt.isReadOnly {
+                    Button("") { persistNow(silent: false) }
+                        .keyboardShortcut("s", modifiers: .command)
+                }
+                if isEditing && !prompt.isReadOnly {
                     Button("") { openVariableBuilder() }
                         .keyboardShortcut("v", modifiers: [.command, .shift])
                 }
@@ -149,82 +151,120 @@ struct PromptFocusView: View {
             .hideGlassBackgroundOnTahoe()
         }
 
-        ToolbarItem(placement: .primaryAction) {
-            Button {
-                model.toggleFavorite(currentPromptSnapshot())
-            } label: {
-                Image(systemName: prompt.isFavorite ? "star.fill" : "star")
-                    .font(.system(size: 15, weight: .medium))
+        if !prompt.isReadOnly {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    model.toggleFavorite(currentPromptSnapshot())
+                } label: {
+                    Image(systemName: prompt.isFavorite ? "star.fill" : "star")
+                        .font(.system(size: 15, weight: .medium))
+                }
+                .buttonStyle(RuneGhostIconButtonStyle(isActive: prompt.isFavorite))
+                .help(prompt.isFavorite ? "Unpin prompt" : "Pin prompt")
+                .accessibilityLabel(prompt.isFavorite ? "Unpin prompt" : "Pin prompt")
             }
-            .buttonStyle(RuneGhostIconButtonStyle(isActive: prompt.isFavorite))
-            .help(prompt.isFavorite ? "Unpin prompt" : "Pin prompt")
-            .accessibilityLabel(prompt.isFavorite ? "Unpin prompt" : "Pin prompt")
-        }
-        .hideGlassBackgroundOnTahoe()
+            .hideGlassBackgroundOnTahoe()
 
-        ToolbarItem(placement: .primaryAction) {
-            Button {
-                if isEditing {
-                    finishEditing()
-                } else {
-                    isEditing = true
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    if isEditing {
+                        finishEditing()
+                    } else {
+                        isEditing = true
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: isEditing ? "checkmark" : "pencil")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Text(isEditing ? "Done" : "Edit")
+                    }
                 }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: isEditing ? "checkmark" : "pencil")
-                        .font(.system(size: 11.5, weight: .semibold))
-                    Text(isEditing ? "Done" : "Edit")
-                }
+                .buttonStyle(RunePillButtonStyle())
+                .keyboardShortcut("e", modifiers: .command)
+                .help(isEditing ? "Finish editing (⌘E)" : "Edit prompt (⌘E or double-click the text)")
             }
-            .buttonStyle(RunePillButtonStyle())
-            .keyboardShortcut("e", modifiers: .command)
-            .help(isEditing ? "Finish editing (⌘E)" : "Edit prompt (⌘E or double-click the text)")
+            .hideGlassBackgroundOnTahoe()
         }
-        .hideGlassBackgroundOnTahoe()
 
         ToolbarItem(placement: .primaryAction) {
             Menu {
-                Button("Save Now") {
-                    persistNow(silent: false)
-                }
-                Button("Duplicate Prompt") {
-                    persistNow(silent: true)
-                    model.duplicatePrompt(currentPromptSnapshot())
-                }
-                Button("Share / Export…") {
-                    persistNow(silent: true)
-                    model.presentExport(.prompt(currentPromptSnapshot()))
-                }
-                Menu("Default AI Destination") {
-                    DestinationDefaultPickerMenuItems(
-                        currentSelectionID: prompt.defaultDestinationID,
-                        inheritTitle: inheritDestinationLabel,
-                        onSelect: { newID in
-                            persistNow(silent: true)
-                            model.setPromptDefaultDestination(newID, for: currentPromptSnapshot())
-                        }
-                    )
-                }
-                Button("Turn into Skill…") {
-                    persistNow(silent: true)
-                    model.openSkillBuilder(promoting: currentPromptSnapshot())
-                }
-                Divider()
-                Button("Reveal in Finder") {
-                    model.revealInFinder(prompt.fileURL)
-                }
-                if !headings.isEmpty && !isEditing {
-                    Menu("Jump To") {
-                        ForEach(headings) { heading in
-                            Button(String(repeating: "    ", count: max(0, heading.level - 1)) + heading.text) {
-                                jumpTarget = heading.scrollAnchorID
+                if prompt.isReadOnly {
+                    Button("Copy to Personal Vault") {
+                        model.copyMountedPromptToPersonalVault(prompt)
+                    }
+                    Button("Share / Export…") {
+                        model.presentExport(.prompt(currentPromptSnapshot()))
+                    }
+                    Button("Turn into Skill…") {
+                        model.openSkillBuilder(promoting: currentPromptSnapshot())
+                    }
+                    Divider()
+                    Button("Reveal in Finder") {
+                        model.revealInFinder(prompt.fileURL)
+                    }
+                    if !headings.isEmpty {
+                        Menu("Jump To") {
+                            ForEach(headings) { heading in
+                                Button(String(repeating: "    ", count: max(0, heading.level - 1)) + heading.text) {
+                                    jumpTarget = heading.scrollAnchorID
+                                }
                             }
                         }
                     }
-                }
-                Divider()
-                Button("Move to Trash", role: .destructive) {
-                    model.deletePrompt(prompt)
+                } else {
+                    Button("Save Now") {
+                        persistNow(silent: false)
+                    }
+                    if prompt.isFromMountedVault {
+                        Button("Copy to Personal Vault") {
+                            persistNow(silent: true)
+                            model.copyMountedPromptToPersonalVault(currentPromptSnapshot())
+                        }
+                    } else {
+                        Button("Duplicate Prompt") {
+                            persistNow(silent: true)
+                            model.duplicatePrompt(currentPromptSnapshot())
+                        }
+                    }
+                    Button("Share / Export…") {
+                        persistNow(silent: true)
+                        model.presentExport(.prompt(currentPromptSnapshot()))
+                    }
+                    if !prompt.isFromMountedVault {
+                        Menu("Default AI Destination") {
+                            DestinationDefaultPickerMenuItems(
+                                currentSelectionID: prompt.defaultDestinationID,
+                                inheritTitle: inheritDestinationLabel,
+                                onSelect: { newID in
+                                    persistNow(silent: true)
+                                    model.setPromptDefaultDestination(newID, for: currentPromptSnapshot())
+                                }
+                            )
+                        }
+                    }
+                    Button("Turn into Skill…") {
+                        persistNow(silent: true)
+                        model.openSkillBuilder(promoting: currentPromptSnapshot())
+                    }
+                    Divider()
+                    Button("Reveal in Finder") {
+                        model.revealInFinder(prompt.fileURL)
+                    }
+                    if !headings.isEmpty && !isEditing {
+                        Menu("Jump To") {
+                            ForEach(headings) { heading in
+                                Button(String(repeating: "    ", count: max(0, heading.level - 1)) + heading.text) {
+                                    jumpTarget = heading.scrollAnchorID
+                                }
+                            }
+                        }
+                    }
+                    if !prompt.isFromMountedVault {
+                        Divider()
+                        Button("Move to Trash", role: .destructive) {
+                            model.deletePrompt(prompt)
+                        }
+                    }
                 }
             } label: {
                 Image(systemName: "ellipsis")
@@ -249,7 +289,22 @@ struct PromptFocusView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    pathButton
+                    HStack(spacing: 8) {
+                        if let mountedVault = model.mountedVault(for: prompt) {
+                            VaultBadgeView(
+                                vault: mountedVault,
+                                syncState: model.syncState(forMountedVaultID: mountedVault.id),
+                                showAccessLabel: false,
+                                compact: true
+                            )
+                        }
+                        pathButton
+                    }
+
+                    if prompt.isReadOnly {
+                        readOnlyTeamBanner
+                            .padding(.top, 14)
+                    }
 
                     Text(displayTitle)
                         .font(RuneType.display(36))
@@ -259,7 +314,9 @@ struct PromptFocusView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
-                        .onTapGesture(count: 2) { isEditing = true }
+                        .onTapGesture(count: 2) {
+                            if !prompt.isReadOnly { isEditing = true }
+                        }
                         .padding(.top, 12)
 
                     metadata
@@ -274,11 +331,13 @@ struct PromptFocusView: View {
                         markdown: bodyDraft,
                         bodySize: 16.5,
                         variableValues: model.variableInputs[prompt.id] ?? [:],
-                        isSelectable: false,
+                        isSelectable: prompt.isReadOnly,
                         renderContext: renderContext
                     )
                     .contentShape(Rectangle())
-                    .onTapGesture(count: 2) { isEditing = true }
+                    .onTapGesture(count: 2) {
+                        if !prompt.isReadOnly { isEditing = true }
+                    }
                     .padding(.top, 28)
                 }
                 .frame(maxWidth: RuneMetrics.readingWidth - 48, alignment: .leading)
@@ -296,6 +355,44 @@ struct PromptFocusView: View {
                 jumpTarget = nil
             }
         }
+    }
+
+    private var readOnlyTeamBanner: some View {
+        let vaultName = model.mountedVault(for: prompt)?.name ?? "Mounted vault"
+        return HStack(spacing: 12) {
+            Image(systemName: "lock")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(RuneColors.ink3)
+                .frame(width: 26, height: 26)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(RuneColors.wash))
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Read-only team prompt")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(RuneColors.ink)
+                Text("Synced from \(vaultName). Copy it to your personal vault to customize.")
+                    .font(RuneType.caption)
+                    .foregroundStyle(RuneColors.ink3)
+                    .lineLimit(2)
+            }
+
+            Spacer(minLength: 8)
+
+            Button("Copy to Personal Vault") {
+                model.copyMountedPromptToPersonalVault(prompt)
+            }
+            .buttonStyle(RuneCTAButtonStyle(height: 30, horizontalPadding: 13, fontSize: 12))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(RuneColors.whisperSurface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(RuneColors.line, lineWidth: 1)
+        )
     }
 
     private var pathButton: some View {
@@ -347,9 +444,11 @@ struct PromptFocusView: View {
                 }
             }
 
-            MetadataRow(label: "Tags") {
-                RuneFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
-                    tagChips
+            if !prompt.isReadOnly || !tagsList.isEmpty {
+                MetadataRow(label: "Tags") {
+                    RuneFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+                        tagChips
+                    }
                 }
             }
 
@@ -395,52 +494,54 @@ struct PromptFocusView: View {
             TagChip(
                 tag: tag,
                 onSelect: {
-                    saveTask?.cancel()
-                    persistNow(silent: true)
+                    if !prompt.isReadOnly {
+                        saveTask?.cancel()
+                        persistNow(silent: true)
+                    }
                     model.go(to: .tag(tag))
                 },
-                onRemove: {
+                onRemove: prompt.isReadOnly ? nil : {
                     removeTag(tag)
                 }
             )
         }
 
-        if isAddingTag {
-            TextField("", text: $newTagDraft, prompt: Text("tag").foregroundStyle(RuneColors.ink4))
-                .textFieldStyle(.plain)
-                .font(RuneType.rowMeta)
-                .foregroundStyle(RuneColors.ink)
-                .focused($isNewTagFocused)
-                .frame(width: 96)
-                .padding(.horizontal, 10)
-                .frame(height: 28)
-                .background(Capsule(style: .continuous).fill(RuneColors.wash))
-                .overlay(Capsule(style: .continuous).strokeBorder(RuneColors.ink.opacity(0.34), lineWidth: 1))
-                .onSubmit { commitNewTag() }
-        } else {
-            Button {
-                newTagDraft = ""
-                isAddingTag = true
-                isNewTagFocused = true
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 10, weight: .semibold))
-                    Text("Tag")
+        if !prompt.isReadOnly {
+            if isAddingTag {
+                TextField("", text: $newTagDraft, prompt: Text("tag").foregroundStyle(RuneColors.ink4))
+                    .textFieldStyle(.plain)
+                    .font(RuneType.rowMeta)
+                    .foregroundStyle(RuneColors.ink)
+                    .focused($isNewTagFocused)
+                    .frame(width: 96)
+                    .padding(.horizontal, 10)
+                    .frame(height: 28)
+                    .background(Capsule(style: .continuous).fill(RuneColors.wash))
+                    .overlay(Capsule(style: .continuous).strokeBorder(RuneColors.ink.opacity(0.34), lineWidth: 1))
+                    .onSubmit { commitNewTag() }
+            } else {
+                Button {
+                    newTagDraft = ""
+                    isAddingTag = true
+                    isNewTagFocused = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("Tag")
+                    }
+                    .font(RuneType.rowMeta)
                 }
-                .font(RuneType.rowMeta)
+                .buttonStyle(RuneChipButtonStyle(height: 28, horizontalPadding: 10))
+                .foregroundStyle(RuneColors.ink3)
+                .help("Add a tag")
             }
-            .buttonStyle(RuneChipButtonStyle(height: 28, horizontalPadding: 10))
-            .foregroundStyle(RuneColors.ink3)
-            .help("Add a tag")
         }
     }
 
+    @ViewBuilder
     private var folderChip: some View {
-        Button {
-            newFolderDraft = ""
-            showFolderPopover.toggle()
-        } label: {
+        if prompt.isReadOnly || prompt.isFromMountedVault {
             HStack(spacing: 6) {
                 Image(systemName: "folder")
                     .font(.system(size: 11.5, weight: .medium))
@@ -449,39 +550,52 @@ struct PromptFocusView: View {
                     .font(RuneType.rowMeta)
                     .foregroundStyle(RuneColors.ink2)
                     .lineLimit(1)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundStyle(RuneColors.ink4)
             }
             .padding(.horizontal, 10)
             .frame(height: 28)
             .overlay(
                 Capsule(style: .continuous)
-                    .strokeBorder(showFolderPopover ? RuneColors.ink.opacity(0.34) : RuneColors.line, lineWidth: 1)
+                    .strokeBorder(RuneColors.line, lineWidth: 1)
             )
-            .contentShape(Capsule(style: .continuous))
-        }
-        .buttonStyle(TactilePressStyle(scale: 0.98))
-        .help("Move to another folder")
-        .popover(isPresented: $showFolderPopover, arrowEdge: .bottom) {
-            folderPickerPopover
+        } else {
+            Button {
+                newFolderDraft = ""
+                showFolderPopover.toggle()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "folder")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(RuneColors.ink3)
+                    Text(folderDraft.isEmpty ? "Vault root" : folderDraft)
+                        .font(RuneType.rowMeta)
+                        .foregroundStyle(RuneColors.ink2)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(RuneColors.ink4)
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 28)
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(showFolderPopover ? RuneColors.ink.opacity(0.34) : RuneColors.line, lineWidth: 1)
+                )
+                .contentShape(Capsule(style: .continuous))
+            }
+            .buttonStyle(TactilePressStyle(scale: 0.98))
+            .help("Move to another folder")
+            .popover(isPresented: $showFolderPopover, arrowEdge: .bottom) {
+                folderPickerPopover
+            }
         }
     }
 
+    @ViewBuilder
     private func destinationChip(resolved: ResolvedDestination) -> some View {
         let installedInfo = model.installedInfo(for: resolved.target)
         let isInherited = prompt.defaultDestinationID == nil
 
-        return Menu {
-            DestinationDefaultPickerMenuItems(
-                currentSelectionID: prompt.defaultDestinationID,
-                inheritTitle: inheritDestinationLabel,
-                onSelect: { newID in
-                    persistNow(silent: true)
-                    model.setPromptDefaultDestination(newID, for: currentPromptSnapshot())
-                }
-            )
-        } label: {
+        if prompt.isReadOnly || prompt.isFromMountedVault {
             HStack(spacing: 6) {
                 DestinationIconView(
                     resolved: resolved,
@@ -493,9 +607,6 @@ struct PromptFocusView: View {
                     .font(RuneType.rowMeta)
                     .foregroundStyle(isInherited ? RuneColors.ink3 : RuneColors.ink2)
                     .lineLimit(1)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundStyle(RuneColors.ink4)
             }
             .padding(.horizontal, 10)
             .frame(height: 28)
@@ -503,13 +614,47 @@ struct PromptFocusView: View {
                 Capsule(style: .continuous)
                     .strokeBorder(RuneColors.line, lineWidth: 1)
             )
-            .contentShape(Capsule(style: .continuous))
+            .help(resolved.source.displayDescription)
+        } else {
+            Menu {
+                DestinationDefaultPickerMenuItems(
+                    currentSelectionID: prompt.defaultDestinationID,
+                    inheritTitle: inheritDestinationLabel,
+                    onSelect: { newID in
+                        persistNow(silent: true)
+                        model.setPromptDefaultDestination(newID, for: currentPromptSnapshot())
+                    }
+                )
+            } label: {
+                HStack(spacing: 6) {
+                    DestinationIconView(
+                        resolved: resolved,
+                        installedInfo: installedInfo,
+                        size: 13,
+                        tint: RuneColors.ink3
+                    )
+                    Text(isInherited ? "\(resolved.shortName) (folder)" : resolved.shortName)
+                        .font(RuneType.rowMeta)
+                        .foregroundStyle(isInherited ? RuneColors.ink3 : RuneColors.ink2)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(RuneColors.ink4)
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 28)
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(RuneColors.line, lineWidth: 1)
+                )
+                .contentShape(Capsule(style: .continuous))
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("\(resolved.source.displayDescription) - click to change default AI destination")
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("\(resolved.source.displayDescription) - click to change default AI destination")
     }
 
     private var folderPickerPopover: some View {
@@ -1045,7 +1190,7 @@ struct PromptFocusView: View {
         hasPendingAutoSave = false
         composerMode = .write
         closeVariables()
-        isEditing = item.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        isEditing = !item.isReadOnly && item.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func openVariableBuilder() {
@@ -1130,11 +1275,14 @@ struct PromptFocusView: View {
             body: bodyDraft,
             fileURL: prompt.fileURL,
             updatedAt: Date(),
-            extraFrontmatter: prompt.extraFrontmatter
+            extraFrontmatter: prompt.extraFrontmatter,
+            vaultID: prompt.vaultID,
+            isReadOnly: prompt.isReadOnly
         )
     }
 
     private func scheduleAutoSave() {
+        guard !prompt.isReadOnly else { return }
         hasPendingAutoSave = true
         saveTask?.cancel()
         saveTask = Task {
@@ -1146,6 +1294,7 @@ struct PromptFocusView: View {
 
     private func persistNow(silent: Bool) {
         hasPendingAutoSave = false
+        guard !prompt.isReadOnly else { return }
         let updated = currentPromptSnapshot()
         guard updated.title != prompt.title ||
               updated.body != prompt.body ||
@@ -1243,7 +1392,7 @@ private struct VariableSlot: View {
 private struct TagChip: View {
     let tag: String
     let onSelect: () -> Void
-    let onRemove: () -> Void
+    let onRemove: (() -> Void)?
 
     @State private var isHovered = false
 
@@ -1251,8 +1400,8 @@ private struct TagChip: View {
         HStack(spacing: 1) {
             ZStack {
                 Text("#")
-                    .opacity(isHovered ? 0 : 1)
-                if isHovered {
+                    .opacity(isHovered && onRemove != nil ? 0 : 1)
+                if isHovered, let onRemove {
                     Button(action: onRemove) {
                         Image(systemName: "xmark")
                             .font(.system(size: 8.5, weight: .bold))

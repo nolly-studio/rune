@@ -427,20 +427,56 @@ public struct SkillProfile: Identifiable, Codable, Equatable, Sendable {
     public var name: String
     public var modes: [String: SkillMode]
     public var defaultUnlistedMode: SkillMode
+    /// Optional per-server, per-harness MCP enablement map: `[serverName: [MCPHarness.rawValue: Bool]]`.
+    /// `nil` means "leave MCP servers unchanged when applying this profile" (v1 compatibility).
+    public var mcpStates: [String: [String: Bool]]?
     public var updatedAt: Date
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case modes
+        case defaultUnlistedMode
+        case mcpStates
+        case updatedAt
+    }
 
     public init(
         id: String = UUID().uuidString,
         name: String,
         modes: [String: SkillMode],
         defaultUnlistedMode: SkillMode = .off,
+        mcpStates: [String: [String: Bool]]? = nil,
         updatedAt: Date = Date()
     ) {
         self.id = id
         self.name = name
         self.modes = modes
         self.defaultUnlistedMode = defaultUnlistedMode
+        self.mcpStates = mcpStates
         self.updatedAt = updatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(String.self, forKey: .id)
+        self.name = try container.decode(String.self, forKey: .name)
+        self.modes = try container.decode([String: SkillMode].self, forKey: .modes)
+        self.defaultUnlistedMode = try container.decode(SkillMode.self, forKey: .defaultUnlistedMode)
+        self.mcpStates = try container.decodeIfPresent([String: [String: Bool]].self, forKey: .mcpStates)
+        self.updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(name, forKey: .name)
+        try container.encode(modes, forKey: .modes)
+        try container.encode(defaultUnlistedMode, forKey: .defaultUnlistedMode)
+        if let mcpStates {
+            try container.encode(mcpStates, forKey: .mcpStates)
+        }
+        try container.encode(updatedAt, forKey: .updatedAt)
     }
 
     public func mode(forSkillNamed name: String) -> SkillMode {
@@ -451,5 +487,38 @@ public struct SkillProfile: Identifiable, Codable, Equatable, Sendable {
     public func matches(_ skills: [Skill]) -> Bool {
         let visible = skills.filter(\.isInClaude)
         return !visible.isEmpty && visible.allSatisfy { $0.mode == mode(forSkillNamed: $0.name) }
+    }
+
+    /// True when every skill Claude can see matches this profile and, if `mcpStates` is present,
+    /// every specified `(server, harness)` enablement state matches `mcpServers`.
+    public func matches(skills: [Skill], mcpServers: [MCPServerRecord]) -> Bool {
+        let visibleSkills = skills.filter(\.isInClaude)
+        let skillsMatch = visibleSkills.allSatisfy { $0.mode == mode(forSkillNamed: $0.name) }
+
+        guard let expectedMCPStates = mcpStates else {
+            return !visibleSkills.isEmpty && skillsMatch
+        }
+
+        guard skillsMatch else { return false }
+        if visibleSkills.isEmpty && expectedMCPStates.isEmpty {
+            return false
+        }
+
+        let serversByName = Dictionary(
+            mcpServers.map { ($0.name, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+
+        for (serverName, harnessMap) in expectedMCPStates {
+            let server = serversByName[serverName]
+            for (harnessRawValue, expectedEnabled) in harnessMap {
+                guard let harness = MCPHarness(rawValue: harnessRawValue) else { continue }
+                let actualEnabled = server?.isEnabled(in: harness) ?? false
+                if actualEnabled != expectedEnabled {
+                    return false
+                }
+            }
+        }
+        return true
     }
 }

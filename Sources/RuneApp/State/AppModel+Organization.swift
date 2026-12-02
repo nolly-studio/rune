@@ -57,7 +57,14 @@ extension AppModel {
                 sort: promptSortOrder,
                 usage: usageRecords
             )
-        case .prompts, .skills:
+        case .mountedVault(let vaultID):
+            return SearchEngine.filterPrompts(
+                mountedPromptsByVaultID[vaultID] ?? [],
+                query: query,
+                sort: promptSortOrder,
+                usage: usageRecords
+            )
+        case .prompts, .skills, .mcps:
             return SearchEngine.filterPrompts(
                 prompts,
                 query: query,
@@ -302,7 +309,7 @@ extension AppModel {
     }
 
     func batchMoveSelectedPrompts(toFolder targetFolder: String) {
-        let targets = selectedPrompts
+        let targets = selectedPrompts.filter { !$0.isFromMountedVault && !$0.isReadOnly }
         guard !targets.isEmpty else { return }
 
         let cleanTarget = sanitizeRelativeFolderPath(targetFolder)
@@ -349,7 +356,7 @@ extension AppModel {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return }
 
-        let targets = selectedPrompts
+        let targets = selectedPrompts.filter { !$0.isFromMountedVault && !$0.isReadOnly }
         guard !targets.isEmpty else { return }
 
         markInternalWrite()
@@ -365,7 +372,7 @@ extension AppModel {
     }
 
     func batchDeleteSelectedPrompts() {
-        let targets = selectedPrompts
+        let targets = selectedPrompts.filter { !$0.isFromMountedVault && !$0.isReadOnly }
         guard !targets.isEmpty else { return }
 
         markInternalWrite()
@@ -394,7 +401,7 @@ extension AppModel {
     func handleExternalDiskChange(_ scope: WatchChangeScope) {
         guard !shouldSuppressDiskWatcher else { return }
 
-        if scope == .vault || scope == .both {
+        if scope.contains(.vault) {
             var isDir: ObjCBool = false
             let vaultExists = FileManager.default.fileExists(atPath: vaultStore.vaultURL.path, isDirectory: &isDir) && isDir.boolValue
             if !vaultExists {
@@ -407,9 +414,10 @@ extension AppModel {
                     vaultFolderTree = vaultStore.buildFolderTree(prompts: prompts)
                     loadDestinationsAndRefreshHarnesses()
 
-                    let validIDs = Set(prompts.map(\.id))
-                    selectedPromptIDs = selectedPromptIDs.intersection(validIDs)
-                    if case .prompt(let id) = focus, !validIDs.contains(id) {
+                    let validPrimaryIDs = Set(prompts.map(\.id))
+                    let validAllPromptIDs = Set(allPrompts.map(\.id))
+                    selectedPromptIDs = selectedPromptIDs.intersection(validPrimaryIDs)
+                    if case .prompt(let id) = focus, !validAllPromptIDs.contains(id) {
                         focus = nil
                     }
                     if case .folder(let activeFolder) = section {
@@ -433,15 +441,24 @@ extension AppModel {
             }
         }
 
-        if scope == .skills || scope == .both {
+        if scope.contains(.skills) {
             do {
                 skills = try skillStore.loadSkills()
+                refreshSkillAudit()
                 if case .skill(let id) = focus, !skills.contains(where: { $0.id == id }) {
                     focus = nil
                 }
             } catch {
                 errorBannerMessage = error.localizedDescription
             }
+        }
+
+        if scope.contains(.mcp) {
+            reloadMCPServers()
+        }
+
+        if scope.contains(.mountedVaults) {
+            loadMountedVaults()
         }
     }
 

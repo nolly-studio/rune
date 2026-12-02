@@ -12,6 +12,8 @@ struct SettingsView: View {
     @State private var editorMode: DestinationEditorMode? = nil
     @State private var pendingDeleteCustomID: String? = nil
     @State private var pendingDeleteCustomName: String = ""
+    @State private var showMountedVaultSheetInSettings = false
+    @State private var editingMountedVaultInSettings: MountedVault? = nil
 
     var body: some View {
         HStack(spacing: 0) {
@@ -33,11 +35,11 @@ struct SettingsView: View {
         .background {
             Group {
                 Button("", action: {
-                    guard editorMode == nil else { return }
+                    guard editorMode == nil, !showMountedVaultSheetInSettings else { return }
                     onClose()
                 }).keyboardShortcut(.cancelAction)
                 Button("", action: {
-                    guard editorMode == nil else { return }
+                    guard editorMode == nil, !showMountedVaultSheetInSettings else { return }
                     onClose()
                 }).keyboardShortcut("w", modifiers: .command)
             }
@@ -46,6 +48,12 @@ struct SettingsView: View {
         }
         .sheet(item: $editorMode) { mode in
             DestinationEditorSheet(mode: mode)
+                .environment(model)
+        }
+        .sheet(isPresented: $showMountedVaultSheetInSettings, onDismiss: {
+            editingMountedVaultInSettings = nil
+        }) {
+            MountedVaultSheet(existingVault: editingMountedVaultInSettings)
                 .environment(model)
         }
         .alert("Remove “\(pendingDeleteCustomName)”?", isPresented: Binding(
@@ -733,6 +741,64 @@ struct SettingsView: View {
             }
         }
 
+        SettingsGroup(title: "Mounted team vaults") {
+            if model.mountedVaults.isEmpty {
+                SettingsRow(
+                    title: "No mounted vaults",
+                    subtitle: "Mount a team Git repository or shared folder for read-only prompts and team skills."
+                ) {
+                    Button("Add Vault…") {
+                        editingMountedVaultInSettings = nil
+                        showMountedVaultSheetInSettings = true
+                    }
+                    .buttonStyle(RunePillButtonStyle())
+                }
+            } else {
+                ForEach(Array(model.mountedVaults.enumerated()), id: \.element.id) { index, vault in
+                    if index > 0 {
+                        SettingsDivider()
+                    }
+                    let syncState = model.syncState(forMountedVaultID: vault.id)
+                    let promptCount = model.prompts(forMountedVaultID: vault.id).count
+                    let metaSubtitle = "\(vault.path) · \(vault.accessMode.displayLabel) · \(promptCount) \(promptCount == 1 ? "prompt" : "prompts")"
+                    SettingsRow(title: vault.name, subtitle: metaSubtitle, subtitleIsPath: true) {
+                        HStack(spacing: 8) {
+                            VaultSyncDotView(state: syncState, size: 7)
+                            if vault.isGitBacked {
+                                Button(syncState == .syncing ? "Syncing…" : "Sync") {
+                                    Task { await model.syncMountedVault(id: vault.id) }
+                                }
+                                .buttonStyle(RunePillButtonStyle())
+                                .disabled(syncState == .syncing)
+                            }
+                            Button("Edit…") {
+                                editingMountedVaultInSettings = vault
+                                showMountedVaultSheetInSettings = true
+                            }
+                            .buttonStyle(RunePillButtonStyle())
+                            Button("Remove") {
+                                model.removeMountedVault(id: vault.id)
+                            }
+                            .buttonStyle(RunePillButtonStyle())
+                        }
+                    }
+                }
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title: "Mount another folder or Git repo",
+                    subtitle: "Stored as ~-relative paths in .rune/mounted-vaults.json."
+                ) {
+                    Button("Add Vault…") {
+                        editingMountedVaultInSettings = nil
+                        showMountedVaultSheetInSettings = true
+                    }
+                    .buttonStyle(RunePillButtonStyle())
+                }
+            }
+        }
+
         SettingsGroup(title: "Save & organize from your AI apps") {
             CompanionRuntimeRows()
 
@@ -780,6 +846,60 @@ struct SettingsView: View {
             ) {
                 if model.skillStore.hasBackupFile {
                     RuneStatusDot(tone: .on, size: 7)
+                }
+            }
+        }
+
+        SettingsGroup(title: "MCP config backups") {
+            ForEach(Array(MCPHarness.allCases.enumerated()), id: \.element.id) { index, harness in
+                if index > 0 {
+                    SettingsDivider()
+                }
+                let hasBackup = model.mcpStore.hasBackupFile(for: harness)
+                let backupURL = model.mcpStore.backupFileURL(for: harness)
+                let configURL = model.mcpStore.configFileURL(for: harness)
+                let configExists = FileManager.default.fileExists(atPath: configURL.path)
+                SettingsRow(
+                    title: harness.displayName,
+                    subtitle: hasBackup
+                        ? "Backup saved as \(backupURL.lastPathComponent)"
+                        : (configExists
+                            ? "Made automatically before Rune’s first edit."
+                            : "No config file found yet.")
+                ) {
+                    HStack(spacing: 8) {
+                        if hasBackup {
+                            RuneStatusDot(tone: .on, size: 7)
+                            Button("Reveal") {
+                                model.revealInFinder(backupURL)
+                            }
+                            .buttonStyle(RunePillButtonStyle())
+                        } else if configExists {
+                            Button("Reveal") {
+                                model.revealInFinder(configURL)
+                            }
+                            .buttonStyle(RunePillButtonStyle())
+                        }
+                    }
+                }
+            }
+
+            SettingsDivider()
+
+            let stashURL = model.mcpStore.stashFileURL
+            let stashExists = FileManager.default.fileExists(atPath: stashURL.path)
+            SettingsRow(
+                title: "Paused MCP server stash",
+                subtitle: stashExists
+                    ? "~/.agents/mcp-stash.json (private mode 0600)"
+                    : "Created locally with 0600 permissions when you pause an MCP server.",
+                subtitleIsPath: stashExists
+            ) {
+                if stashExists {
+                    Button("Reveal") {
+                        model.revealInFinder(stashURL)
+                    }
+                    .buttonStyle(RunePillButtonStyle())
                 }
             }
         }

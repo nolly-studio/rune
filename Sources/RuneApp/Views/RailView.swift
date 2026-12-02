@@ -13,6 +13,7 @@ struct RailView: View {
     @State private var folderModal: FolderModal?
     @State private var folderPendingDelete: VaultFolderNode?
     @State private var profilePendingDelete: SkillProfile?
+    @State private var vaultPendingUnmount: MountedVault?
     @State private var dropTargetedFolder: String?
     @State private var isRootDropTargeted = false
     @State private var springLoadTask: Task<Void, Never>?
@@ -153,6 +154,24 @@ struct RailView: View {
         } message: { profile in
             Text("This removes the saved profile “\(profile.name)”. Your installed skills stay untouched.")
         }
+        .alert(
+            "Unmount “\(vaultPendingUnmount?.name ?? "")”?",
+            isPresented: Binding(
+                get: { vaultPendingUnmount != nil },
+                set: { if !$0 { vaultPendingUnmount = nil } }
+            ),
+            presenting: vaultPendingUnmount
+        ) { vault in
+            Button("Cancel", role: .cancel) {
+                vaultPendingUnmount = nil
+            }
+            Button("Unmount", role: .destructive) {
+                model.removeMountedVault(id: vault.id)
+                vaultPendingUnmount = nil
+            }
+        } message: { vault in
+            Text("Rune will stop showing prompts from “\(vault.name)”. Files on disk will not be deleted.")
+        }
     }
 
     // MARK: - Prompts side
@@ -216,6 +235,24 @@ struct RailView: View {
                         .padding(.horizontal, 10)
                         .padding(.top, 2)
                     }
+
+                    mountedVaultsHeader
+                        .padding(.top, 22)
+
+                    if model.mountedVaults.isEmpty {
+                        RailPlaceholderRow(title: "Mount folder or repo…", systemImage: "externaldrive.badge.plus") {
+                            model.editingMountedVault = nil
+                            model.showMountedVaultSheet = true
+                        }
+                    } else if !isMountedVaultsCollapsed {
+                        VStack(spacing: 1) {
+                            ForEach(model.mountedVaults) { vault in
+                                mountedVaultRow(vault)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.top, 2)
+                    }
                 }
                 .padding(.bottom, 10)
             }
@@ -235,13 +272,29 @@ struct RailView: View {
                 skillFilterRow(.limited, title: "Limited", tone: .limited, count: stats.limitedCount)
                 // Skills Claude cannot see count as off, the same way the page groups them
                 skillFilterRow(.off, title: "Off", tone: .off, count: stats.totalSkills - stats.activeCount)
+
+                Rectangle()
+                    .fill(RuneColors.hairline)
+                    .frame(height: 1)
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 8)
+
+                RailRow(
+                    title: "MCP Servers",
+                    systemImage: "puzzlepiece.extension",
+                    isSelected: model.section == .mcps
+                ) {
+                    model.go(to: .mcps)
+                } trailing: {
+                    RailCount(value: model.enabledMCPServerCount, isSelected: model.section == .mcps)
+                }
             }
             .padding(.horizontal, 10)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     // A profile is a set of skills, so it needs some to exist
-                    if !model.skills.isEmpty {
+                    if !model.skills.isEmpty || !model.profiles.isEmpty {
                         profilesHeader
                             .padding(.top, 22)
 
@@ -267,11 +320,94 @@ struct RailView: View {
     }
 
     private func skillFilterRow(_ filter: SkillFilter, title: String, tone: SkillTone?, count: Int) -> some View {
-        let isSelected = model.skillFilter == filter
+        let isSelected = model.section == .skills && model.skillFilter == filter
         return RailRow(title: title, systemImage: "bolt", tone: tone, isSelected: isSelected) {
             model.showSkills(filter)
         } trailing: {
             RailCount(value: count, isSelected: isSelected)
+        }
+    }
+
+    // MARK: - Mounted Vaults Section
+
+    private var isMountedVaultsCollapsed: Bool {
+        model.isMountedVaultsSectionCollapsed && !model.mountedVaults.isEmpty
+    }
+
+    private var isMountedVaultSectionActive: Bool {
+        if case .mountedVault = model.section { return true }
+        return false
+    }
+
+    private var mountedVaultsHeader: some View {
+        RailSectionHeader(
+            title: "Mounted Vaults",
+            count: model.mountedVaults.count,
+            isCollapsed: isMountedVaultsCollapsed,
+            containsSelection: isMountedVaultSectionActive,
+            canCollapse: !model.mountedVaults.isEmpty,
+            reduceMotion: reduceMotion,
+            onToggle: {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) {
+                    model.isMountedVaultsSectionCollapsed.toggle()
+                }
+            }
+        ) {
+            Button {
+                model.editingMountedVault = nil
+                model.showMountedVaultSheet = true
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            .buttonStyle(RuneGhostIconButtonStyle(size: 22))
+            .help("Mount a team Git repository or secondary prompt folder")
+            .accessibilityLabel("Mount vault")
+        }
+    }
+
+    private func mountedVaultRow(_ vault: MountedVault) -> some View {
+        let isSelected = model.section == .mountedVault(vault.id)
+        let syncState = model.syncState(forMountedVaultID: vault.id)
+        let promptCount = model.prompts(forMountedVaultID: vault.id).count
+
+        return RailRow(
+            title: vault.name,
+            systemImage: vault.isGitBacked ? "tray.2" : "externaldrive",
+            isSelected: isSelected
+        ) {
+            if vault.isEnabled {
+                model.go(to: .mountedVault(vault.id))
+            } else {
+                model.editingMountedVault = vault
+                model.showMountedVaultSheet = true
+            }
+        } trailing: {
+            HStack(spacing: 6) {
+                VaultSyncDotView(state: syncState, size: 6)
+                RailCount(value: promptCount, isSelected: isSelected)
+            }
+        }
+        .opacity(vault.isEnabled ? 1.0 : 0.55)
+        .help("\(vault.name) · \(vault.path)")
+        .contextMenu {
+            if vault.isGitBacked {
+                Button("Sync Now") {
+                    Task { await model.syncMountedVault(id: vault.id) }
+                }
+                .disabled(syncState == .syncing)
+            }
+            Button("Reveal in Finder") {
+                model.revealInFinder(vault.resolvedURL())
+            }
+            Button("Edit…") {
+                model.editingMountedVault = vault
+                model.showMountedVaultSheet = true
+            }
+            Divider()
+            Button("Unmount", role: .destructive) {
+                vaultPendingUnmount = vault
+            }
         }
     }
 
@@ -328,6 +464,9 @@ struct RailView: View {
                 model.applyProfile(profile)
             }
             .disabled(isActive)
+            Button("Export Setup Bundle…") {
+                model.openSetupBundleExport(for: profile)
+            }
             Divider()
             Button("Delete Profile", role: .destructive) {
                 profilePendingDelete = profile

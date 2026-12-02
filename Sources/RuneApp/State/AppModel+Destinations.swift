@@ -175,6 +175,7 @@ extension AppModel {
     // MARK: - Per-Prompt & Per-Folder Default Mutations
 
     func setPromptDefaultDestination(_ destinationID: String?, for prompt: PromptItem) {
+        guard !prompt.isReadOnly else { return }
         var updated = prompt
         updated.defaultDestinationID = destinationID
         savePrompt(updated, silent: true)

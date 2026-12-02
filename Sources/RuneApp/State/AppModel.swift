@@ -13,10 +13,12 @@ enum WorkspaceLibrary: String, CaseIterable, Identifiable {
 
 enum WorkspaceSection: Hashable {
     case skills
+    case mcps
     case prompts
     case pinned
     case folder(String)
     case tag(String)
+    case mountedVault(String)
 }
 
 extension WorkspaceSection {
@@ -24,16 +26,19 @@ extension WorkspaceSection {
     var storageKey: String {
         switch self {
         case .skills: return "skills"
+        case .mcps: return "mcps"
         case .prompts: return "prompts"
         case .pinned: return "pinned"
         case .folder(let name): return "folder:" + name
         case .tag(let name): return "tag:" + name
+        case .mountedVault(let id): return "mountedVault:" + id
         }
     }
 
     init?(storageKey: String) {
         switch storageKey {
         case "skills": self = .skills
+        case "mcps": self = .mcps
         case "prompts": self = .prompts
         case "pinned": self = .pinned
         default:
@@ -41,6 +46,8 @@ extension WorkspaceSection {
                 self = .folder(String(storageKey.dropFirst("folder:".count)))
             } else if storageKey.hasPrefix("tag:") {
                 self = .tag(String(storageKey.dropFirst("tag:".count)))
+            } else if storageKey.hasPrefix("mountedVault:") {
+                self = .mountedVault(String(storageKey.dropFirst("mountedVault:".count)))
             } else {
                 return nil
             }
@@ -52,11 +59,13 @@ extension WorkspaceSection {
 enum FocusTarget: Hashable {
     case prompt(String)
     case skill(String)
+    case mcpServer(String)
 
     var storageKey: String {
         switch self {
         case .prompt(let id): return "prompt:" + id
         case .skill(let id): return "skill:" + id
+        case .mcpServer(let id): return "mcpServer:" + id
         }
     }
 
@@ -65,6 +74,8 @@ enum FocusTarget: Hashable {
             self = .prompt(String(storageKey.dropFirst("prompt:".count)))
         } else if storageKey.hasPrefix("skill:") {
             self = .skill(String(storageKey.dropFirst("skill:".count)))
+        } else if storageKey.hasPrefix("mcpServer:") {
+            self = .mcpServer(String(storageKey.dropFirst("mcpServer:".count)))
         } else {
             return nil
         }
@@ -162,6 +173,7 @@ final class AppModel {
     private static let focusKey = "rune.focus.v1"
     private static let railVisibleKey = "rune.railVisible.v1"
     private static let foldersCollapsedKey = "rune.foldersCollapsed.v1"
+    private static let mountedVaultsCollapsedKey = "rune.mountedVaultsCollapsed.v1"
     private static let profilesCollapsedKey = "rune.profilesCollapsed.v1"
     private static let showsSourceAvatarsKey = "rune.showsSourceAvatars.v1"
     private static let appearanceKey = "rune.appearance.v1"
@@ -176,6 +188,7 @@ final class AppModel {
 
     // Stores
     let skillStore: SkillStore
+    let mcpStore: MCPConfigStore
     private(set) var vaultStore: PromptVaultStore
 
     // Core data
@@ -187,7 +200,7 @@ final class AppModel {
     var section: WorkspaceSection {
         didSet {
             UserDefaults.standard.set(section.storageKey, forKey: Self.sectionKey)
-            if section != .skills {
+            if section != .skills && section != .mcps {
                 lastPromptsSection = section
             }
         }
@@ -296,6 +309,20 @@ final class AppModel {
     var showStarterPacksSheet: Bool = false
     var exportTarget: ExportTarget? = nil
 
+    // v1.1 MCP Servers, Skill Audit, Mounted Vaults & Setup Bundles
+    var mcpServers: [MCPServerRecord] = []
+    var selectedMCPHarnessFilter: MCPHarness? = nil
+    var showAddMCPSheet: Bool = false
+    var skillAuditReport: SkillAuditReport? = nil
+    var showSkillAuditSheet: Bool = false
+    var mountedVaults: [MountedVault] = []
+    var mountedPromptsByVaultID: [String: [PromptItem]] = [:]
+    var mountedTeamSkills: [TeamSkillCandidate] = []
+    var vaultSyncStateByID: [String: VaultSyncState] = [:]
+    var showMountedVaultSheet: Bool = false
+    var editingMountedVault: MountedVault? = nil
+    var pendingSetupBundleProfile: SkillProfile? = nil
+
     // Library Organization & Sync (Wave 2 — Lane 5)
     var promptSortOrder: PromptSortOrder {
         didSet {
@@ -353,6 +380,12 @@ final class AppModel {
         }
     }
 
+    var isMountedVaultsSectionCollapsed: Bool {
+        didSet {
+            UserDefaults.standard.set(isMountedVaultsSectionCollapsed, forKey: Self.mountedVaultsCollapsedKey)
+        }
+    }
+
     var isProfilesSectionCollapsed: Bool {
         didSet {
             UserDefaults.standard.set(isProfilesSectionCollapsed, forKey: Self.profilesCollapsedKey)
@@ -370,6 +403,7 @@ final class AppModel {
 
     init() {
         self.skillStore = SkillStore()
+        self.mcpStore = MCPConfigStore()
         let savedHotkey = UserDefaults.standard.string(forKey: Self.globalHotkeyKey)
         self.globalHotkey = savedHotkey.flatMap(GlobalHotkeyOption.init(rawValue:)) ?? .cmdShiftSpace
         let savedSection = UserDefaults.standard.string(forKey: Self.sectionKey)
@@ -386,6 +420,7 @@ final class AppModel {
         // Opt-in by default so nothing leaves this Mac without explicit user consent
         self.showsSourceAvatars = UserDefaults.standard.object(forKey: Self.showsSourceAvatarsKey) as? Bool ?? false
         self.isFoldersSectionCollapsed = UserDefaults.standard.bool(forKey: Self.foldersCollapsedKey)
+        self.isMountedVaultsSectionCollapsed = UserDefaults.standard.bool(forKey: Self.mountedVaultsCollapsedKey)
         self.isProfilesSectionCollapsed = UserDefaults.standard.bool(forKey: Self.profilesCollapsedKey)
         let savedDeliveryMode = UserDefaults.standard.string(forKey: Self.defaultDeliveryModeKey)
         self.defaultDeliveryMode = savedDeliveryMode.flatMap(PromptDeliveryMode.init(rawValue:)) ?? .pasteIntoActiveApp
@@ -424,17 +459,31 @@ final class AppModel {
             self.showOnboardingSheet = true
         }
 
-        if section != .skills {
+        if section != .skills && section != .mcps {
             lastPromptsSection = section
         }
         // Never eagerly create a default vault folder before first-run onboarding finishes
         reloadAll(seedIfEmpty: false, createVaultIfMissing: onboarded)
+        scheduleAutoSyncForMountedVaults()
     }
 
     // MARK: - Derived Collections
 
     var skillStats: SkillStats {
         SkillStats.compute(from: skills)
+    }
+
+    var combinedStartupTokens: Int {
+        skillStats.estimatedTokens + mcpStats.estimatedClaudeTokens
+    }
+
+    var combinedLoadBand: ContextLoadBand {
+        ContextLoadBand.forTotalTokens(combinedStartupTokens)
+    }
+
+    /// Combined primary + enabled mounted vault prompts for global search & Quick Picker.
+    var allPrompts: [PromptItem] {
+        prompts + allMountedPrompts
     }
 
     var filteredSkills: [Skill] {
@@ -453,7 +502,9 @@ final class AppModel {
                 prompt.tags.contains { $0.lowercased() == lowered }
             }
             return SearchEngine.filterPrompts(tagged, query: searchQuery)
-        case .prompts, .skills:
+        case .mountedVault(let vaultID):
+            return SearchEngine.filterPrompts(mountedPromptsByVaultID[vaultID] ?? [], query: searchQuery)
+        case .prompts, .skills, .mcps:
             return SearchEngine.filterPrompts(prompts, query: searchQuery)
         }
     }
@@ -468,12 +519,25 @@ final class AppModel {
 
     var focusedPrompt: PromptItem? {
         guard case .prompt(let id) = focus else { return nil }
-        return prompts.first(where: { $0.id == id })
+        if let primary = prompts.first(where: { $0.id == id }) {
+            return primary
+        }
+        for vaultPrompts in mountedPromptsByVaultID.values {
+            if let mounted = vaultPrompts.first(where: { $0.id == id }) {
+                return mounted
+            }
+        }
+        return nil
     }
 
     var focusedSkill: Skill? {
         guard case .skill(let id) = focus else { return nil }
         return skills.first(where: { $0.id == id })
+    }
+
+    var focusedMCPServer: MCPServerRecord? {
+        guard case .mcpServer(let id) = focus else { return nil }
+        return mcpServers.first(where: { $0.id == id })
     }
 
     var pinnedPrompts: [PromptItem] {
@@ -484,10 +548,13 @@ final class AppModel {
     var sectionTitle: String {
         switch section {
         case .skills: return "Skills"
+        case .mcps: return "MCP Servers"
         case .prompts: return "Prompts"
         case .pinned: return "Pinned"
         case .folder(let name): return name
         case .tag(let name): return "#\(name)"
+        case .mountedVault(let vaultID):
+            return mountedVaults.first(where: { $0.id == vaultID })?.name ?? "Mounted Vault"
         }
     }
 
@@ -504,12 +571,12 @@ final class AppModel {
     }
 
     var library: WorkspaceLibrary {
-        section == .skills ? .skills : .prompts
+        (section == .skills || section == .mcps) ? .skills : .prompts
     }
 
-    /// The profile the current skill modes amount to, so it stays right after a relaunch or an outside edit.
+    /// The profile the current skill modes (and MCP states, when saved) amount to, so it stays right after a relaunch or an outside edit.
     var activeProfile: SkillProfile? {
-        let matching = profiles.filter { $0.matches(skills) }
+        let matching = profiles.filter { $0.matches(skills: skills, mcpServers: mcpServers) }
         return matching.first { $0.id == lastAppliedProfileID } ?? matching.first
     }
 
@@ -527,12 +594,14 @@ final class AppModel {
 
     func reloadAll(seedIfEmpty: Bool = false, createVaultIfMissing: Bool = true) {
         var errors: [String] = []
+        var vaultExists = false
 
         do {
             if createVaultIfMissing && !showOnboardingSheet {
                 try vaultStore.ensureVaultReady(seedIfEmpty: seedIfEmpty)
             }
-            if FileManager.default.fileExists(atPath: vaultStore.vaultURL.path) {
+            vaultExists = FileManager.default.fileExists(atPath: vaultStore.vaultURL.path)
+            if vaultExists {
                 prompts = try vaultStore.loadPrompts()
                 profiles = vaultStore.loadProfiles()
             } else {
@@ -540,6 +609,7 @@ final class AppModel {
                 profiles = []
             }
         } catch {
+            vaultExists = FileManager.default.fileExists(atPath: vaultStore.vaultURL.path)
             errors.append(error.localizedDescription)
         }
 
@@ -549,6 +619,23 @@ final class AppModel {
             errors.append(error.localizedDescription)
         }
 
+        do {
+            mcpServers = try mcpStore.loadServers()
+        } catch {
+            errors.append(error.localizedDescription)
+        }
+
+        if vaultExists {
+            loadMountedVaults()
+        } else {
+            mountedVaults = []
+            mountedPromptsByVaultID = [:]
+            mountedTeamSkills = []
+            vaultSyncStateByID = [:]
+        }
+
+        refreshSkillAudit()
+
         errorBannerMessage = errors.isEmpty ? nil : errors.joined(separator: " ")
 
         loadUsageAndFolders()
@@ -557,11 +644,20 @@ final class AppModel {
         refreshLoginItemStatus()
 
         // A focus target or folder that no longer exists on disk falls back to the library
-        if focus != nil, focusedPrompt == nil, focusedSkill == nil {
+        if focus != nil, focusedPrompt == nil, focusedSkill == nil, focusedMCPServer == nil {
             focus = nil
         }
         if !isReachable(section) {
             section = .prompts
+        }
+    }
+
+    func scheduleAutoSyncForMountedVaults() {
+        guard mountedVaults.contains(where: { $0.isEnabled && $0.autoSyncOnLaunch && $0.isGitBacked }) else {
+            return
+        }
+        Task { [weak self] in
+            await self?.syncAllAutoSyncVaults()
         }
     }
 
@@ -601,7 +697,9 @@ final class AppModel {
             return allFolderPaths.contains(name)
         case .tag(let name):
             return allTagSummaries.contains { $0.name.caseInsensitiveCompare(name) == .orderedSame }
-        case .skills, .prompts, .pinned:
+        case .mountedVault(let vaultID):
+            return mountedVaults.contains { $0.id == vaultID && $0.isEnabled }
+        case .skills, .mcps, .prompts, .pinned:
             return true
         }
     }
@@ -631,6 +729,7 @@ final class AppModel {
         focus = nil
         section = .prompts
         reloadAll(seedIfEmpty: seedStarterIfEmpty, createVaultIfMissing: true)
+        scheduleAutoSyncForMountedVaults()
         onWatcherInputsChanged?()
         do {
             try skillStore.updateCompanionVault(url, cliURL: bundledCLIURL)
@@ -673,6 +772,7 @@ final class AppModel {
             if let idx = skills.firstIndex(where: { $0.id == skill.id }) {
                 skills[idx].mode = mode
             }
+            refreshSkillAudit()
             showToast("\(skill.name) → \(mode.label)")
         } catch {
             errorBannerMessage = error.localizedDescription
@@ -690,6 +790,7 @@ final class AppModel {
             for idx in skills.indices where ids.contains(skills[idx].id) {
                 skills[idx].mode = mode
             }
+            refreshSkillAudit()
             showToast("Set \(targets.count) skills to \(mode.label)")
         } catch {
             errorBannerMessage = error.localizedDescription
@@ -702,6 +803,7 @@ final class AppModel {
         do {
             try skillStore.setAgentEnabled(runtime, enabled: !currentlyEnabled, for: skill)
             skills = try skillStore.loadSkills()
+            refreshSkillAudit()
             showToast("\(skill.name) \(currentlyEnabled ? "unlinked from" : "linked to") \(runtime.displayName)")
         } catch {
             errorBannerMessage = error.localizedDescription
@@ -724,6 +826,7 @@ final class AppModel {
             }
 
             skills = try skillStore.loadSkills()
+            refreshSkillAudit()
             // A rename in Raw mode changes the skill's identity; keep the page on the renamed skill
             if focus == .skill(skill.id), !skills.contains(where: { $0.id == skill.id }),
                let renamed = skills.first(where: { $0.name == newName }) {
@@ -739,14 +842,24 @@ final class AppModel {
 
     // MARK: - Skill Profiles
 
-    func saveCurrentAsProfile(name: String) {
+    func saveCurrentAsProfile(name: String, includeMCP: Bool = true) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         var modes: [String: SkillMode] = [:]
         for skill in skills where skill.isInClaude && skill.mode != .off {
             modes[skill.name] = skill.mode
         }
-        let profile = SkillProfile(name: trimmed, modes: modes, defaultUnlistedMode: .off)
+        let mcpSnapshot: [String: [String: Bool]]? = {
+            guard includeMCP, !mcpServers.isEmpty else { return nil }
+            let snapshot = currentMCPStatesSnapshot()
+            return snapshot.isEmpty ? nil : snapshot
+        }()
+        let profile = SkillProfile(
+            name: trimmed,
+            modes: modes,
+            defaultUnlistedMode: .off,
+            mcpStates: mcpSnapshot
+        )
         let previousProfiles = profiles
         let previousAppliedID = lastAppliedProfileID
         profiles.append(profile)
@@ -765,20 +878,67 @@ final class AppModel {
     func applyProfile(_ profile: SkillProfile) {
         guard profile.id != activeProfileID else { return }
         var changes: [String: SkillMode] = [:]
-        var previous: [String: SkillMode] = [:]
+        var previousSkillModes: [String: SkillMode] = [:]
         for skill in skills where skill.isInClaude {
             changes[skill.name] = profile.mode(forSkillNamed: skill.name)
-            previous[skill.name] = skill.mode
+            previousSkillModes[skill.name] = skill.mode
         }
         let previousProfileID = activeProfileID
         guard writeSkillModes(changes) else { return }
+
+        var previousMCPStates: [String: [String: Bool]]?
+        var mcpWarnings: [String] = []
+        var mcpAppliedCount = 0
+
+        if let targetMCPStates = profile.mcpStates, !targetMCPStates.isEmpty {
+            markInternalWrite()
+            do {
+                let mcpResult = try mcpStore.applyMCPStates(targetMCPStates)
+                mcpServers = try mcpStore.loadServers()
+                previousMCPStates = mcpResult.previousStates
+                mcpAppliedCount = mcpResult.appliedChanges.count
+                mcpWarnings = mcpResult.warnings
+            } catch {
+                mcpWarnings = [error.localizedDescription]
+            }
+        }
+
+        refreshSkillAudit()
         lastAppliedProfileID = profile.id
+
+        if !mcpWarnings.isEmpty {
+            errorBannerMessage = mcpWarnings.joined(separator: " ")
+        }
+
+        let toastText: String = {
+            if mcpAppliedCount > 0 {
+                return "Applied “\(profile.name)” · \(mcpAppliedCount) MCP \(mcpAppliedCount == 1 ? "change" : "changes")"
+            }
+            return "Applied “\(profile.name)”"
+        }()
+
         showToast(
-            "Applied “\(profile.name)”",
+            toastText,
             action: ToastAction(title: "Undo") { [weak self] in
-                guard let self, self.writeSkillModes(previous) else { return }
+                guard let self else { return }
+                let skillsRestored = self.writeSkillModes(previousSkillModes)
+                if let previousMCPStates, !previousMCPStates.isEmpty {
+                    self.markInternalWrite()
+                    do {
+                        _ = try self.mcpStore.applyMCPStates(previousMCPStates)
+                        self.mcpServers = try self.mcpStore.loadServers()
+                    } catch {
+                        self.errorBannerMessage = error.localizedDescription
+                    }
+                }
+                self.refreshSkillAudit()
+                guard skillsRestored else { return }
                 self.lastAppliedProfileID = previousProfileID
-                self.showToast("Restored your previous skills")
+                self.showToast(
+                    previousMCPStates != nil
+                        ? "Restored your previous skills and MCP servers"
+                        : "Restored your previous skills"
+                )
             }
         )
     }
@@ -862,6 +1022,11 @@ final class AppModel {
     }
 
     func savePrompt(_ prompt: PromptItem, silent: Bool = false) {
+        if prompt.isFromMountedVault {
+            guard !prompt.isReadOnly else { return }
+            _ = saveMountedPrompt(prompt, silent: silent)
+            return
+        }
         markInternalWrite()
         do {
             let saved = try vaultStore.savePrompt(prompt)
@@ -892,6 +1057,7 @@ final class AppModel {
     }
 
     func deletePrompt(_ prompt: PromptItem) {
+        guard !prompt.isReadOnly, !prompt.isFromMountedVault else { return }
         markInternalWrite()
         do {
             try vaultStore.deletePrompt(prompt)
@@ -908,6 +1074,7 @@ final class AppModel {
     }
 
     func toggleFavorite(_ prompt: PromptItem) {
+        guard !prompt.isReadOnly else { return }
         var copy = prompt
         copy.isFavorite.toggle()
         savePrompt(copy, silent: true)

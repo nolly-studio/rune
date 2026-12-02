@@ -80,6 +80,11 @@ struct SkillsLibraryView: View {
                 } else {
                     contextLoadSubtitle(stats: stats)
                         .padding(.top, 8)
+
+                    if model.skillAuditReport?.hasActionableIssues == true {
+                        SkillAuditBanner()
+                            .padding(.top, 14)
+                    }
                 }
 
                 if showsCompanionCard, !model.skills.isEmpty {
@@ -212,25 +217,44 @@ struct SkillsLibraryView: View {
     // MARK: - Context Load Header & Popover
 
     private func contextLoadSummaryText(stats: SkillStats) -> String {
-        let bandPhrase = stats.loadBand.loadPhrase
-        if stats.onCount == 0 && stats.limitedCount == 0 {
+        let mcp = model.mcpStats
+        let hasClaudeMCPs = mcp.enabledInClaudeCount > 0
+        let totalTokens = hasClaudeMCPs ? model.combinedStartupTokens : stats.estimatedTokens
+        let band = hasClaudeMCPs ? model.combinedLoadBand : stats.loadBand
+        let bandPhrase = band.loadPhrase
+
+        if stats.onCount == 0 && stats.limitedCount == 0 && !hasClaudeMCPs {
             return "\(bandPhrase) · 0 active"
         }
-        let activeSegment = stats.limitedCount > 0
-            ? "\(stats.onCount) active, \(stats.limitedCount) limited"
-            : "\(stats.onCount) active"
-        if stats.estimatedTokens > 0 {
-            return "\(bandPhrase) · \(activeSegment) (~\(stats.estimatedTokens.formatted()) tok)"
+
+        var parts: [String] = []
+        if stats.onCount > 0 || stats.limitedCount > 0 {
+            let activeSegment = stats.limitedCount > 0
+                ? "\(stats.onCount) active, \(stats.limitedCount) limited"
+                : "\(stats.onCount) \(stats.onCount == 1 ? "skill" : "skills")"
+            parts.append(activeSegment)
+        } else if hasClaudeMCPs {
+            parts.append("0 skills")
         }
-        return "\(bandPhrase) · \(activeSegment)"
+
+        if hasClaudeMCPs {
+            parts.append("\(mcp.enabledInClaudeCount) \(mcp.enabledInClaudeCount == 1 ? "MCP" : "MCPs")")
+        }
+
+        let joined = parts.joined(separator: " + ")
+        if totalTokens > 0 {
+            return "\(bandPhrase) · \(joined) (~\(totalTokens.formatted()) tok)"
+        }
+        return "\(bandPhrase) · \(joined)"
     }
 
     private func contextLoadSubtitle(stats: SkillStats) -> some View {
-        Button {
+        let band = model.mcpStats.enabledInClaudeCount > 0 ? model.combinedLoadBand : stats.loadBand
+        return Button {
             showLoadInfo.toggle()
         } label: {
             HStack(spacing: 8) {
-                ContextLoadMeter(band: stats.loadBand)
+                ContextLoadMeter(band: band)
                 Text(contextLoadSummaryText(stats: stats))
                     .font(.system(size: 14.5))
                     .monospacedDigit()
@@ -242,38 +266,76 @@ struct SkillsLibraryView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("Learn how active skills affect startup chat space")
+        .help("Learn how active skills and MCP servers affect startup chat space")
         .popover(isPresented: $showLoadInfo, arrowEdge: .bottom) {
             contextLoadPopover(stats: stats)
         }
     }
 
     private func contextLoadPopover(stats: SkillStats) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let mcp = model.mcpStats
+        let hasClaudeMCPs = mcp.enabledInClaudeCount > 0
+        let totalTokens = hasClaudeMCPs ? model.combinedStartupTokens : stats.estimatedTokens
+        let band = hasClaudeMCPs ? model.combinedLoadBand : stats.loadBand
+
+        return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                ContextLoadMeter(band: stats.loadBand)
-                Text(stats.loadBand.loadPhrase)
+                ContextLoadMeter(band: band)
+                Text(band.loadPhrase)
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(RuneColors.ink)
                 Spacer()
-                Text("~\(stats.estimatedTokens.formatted()) tok")
+                Text("~\(totalTokens.formatted()) tok")
                     .font(RuneType.caption)
                     .monospacedDigit()
                     .foregroundStyle(RuneColors.ink3)
             }
 
-            Text("Active skills are loaded at the start of every Claude Code chat so Claude knows when to use them. Keeping load Light leaves more room for your work.")
+            Text("Active skills and enabled MCP tool schemas are loaded at the start of every Claude session. Keeping load Light leaves more room for your work.")
                 .font(RuneType.rowMeta)
                 .lineSpacing(3)
                 .foregroundStyle(RuneColors.ink2)
                 .fixedSize(horizontal: false, vertical: true)
+
+            if hasClaudeMCPs {
+                Rectangle().fill(RuneColors.line).frame(height: 1)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Active skills (\(stats.activeCount))")
+                            .font(RuneType.caption)
+                            .foregroundStyle(RuneColors.ink2)
+                        Spacer()
+                        Text("~\(stats.estimatedTokens.formatted()) tok")
+                            .font(RuneType.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(RuneColors.ink3)
+                    }
+                    HStack {
+                        Text("Claude MCP servers (\(mcp.enabledInClaudeCount))")
+                            .font(RuneType.caption)
+                            .foregroundStyle(RuneColors.ink2)
+                        Spacer()
+                        Text("~\(mcp.estimatedClaudeTokens.formatted()) tok")
+                            .font(RuneType.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(RuneColors.ink3)
+                    }
+                }
+
+                Button("Manage MCP Servers…") {
+                    showLoadInfo = false
+                    model.go(to: .mcps)
+                }
+                .buttonStyle(RuneChipButtonStyle(height: 26, horizontalPadding: 10))
+            }
 
             Rectangle().fill(RuneColors.line).frame(height: 1)
 
             VStack(alignment: .leading, spacing: 6) {
                 loadBandLegendRow(band: .light, detail: "Up to 800 tokens — ideal for everyday work")
                 loadBandLegendRow(band: .moderate, detail: "801–2,000 tokens — fine for larger workflows")
-                loadBandLegendRow(band: .heavy, detail: "Over 2,000 tokens — consider pausing unused skills")
+                loadBandLegendRow(band: .heavy, detail: "Over 2,000 tokens — consider pausing unused skills or MCPs")
             }
 
             Rectangle().fill(RuneColors.line).frame(height: 1)
@@ -398,6 +460,9 @@ struct SkillsLibraryView: View {
                 model.openSkillBuilder()
             }
             Divider()
+            Button("Run Health Audit…") {
+                model.openSkillAudit()
+            }
             Button(model.isCheckingSkillUpdates ? "Checking for Updates…" : "Check for Updates") {
                 Task { await model.checkSkillUpdates() }
             }

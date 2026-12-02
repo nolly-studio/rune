@@ -2,18 +2,25 @@ import Foundation
 import CoreServices
 import RuneCore
 
-enum WatchChangeScope: Equatable, Sendable {
-    case vault
-    case skills
-    case both
+struct WatchChangeScope: OptionSet, Equatable, Sendable {
+    let rawValue: Int
+
+    static let vault = WatchChangeScope(rawValue: 1 << 0)
+    static let skills = WatchChangeScope(rawValue: 1 << 1)
+    static let mcp = WatchChangeScope(rawValue: 1 << 2)
+    static let mountedVaults = WatchChangeScope(rawValue: 1 << 3)
+
+    static let both: WatchChangeScope = [.vault, .skills]
+    static let all: WatchChangeScope = [.vault, .skills, .mcp, .mountedVaults]
 
     func merged(with other: WatchChangeScope) -> WatchChangeScope {
-        self == other ? self : .both
+        union(other)
     }
 }
 
-/// Live macOS FSEvents watcher for the active prompt vault and skill directories.
-/// Ignores internal Rune metadata paths (`/.rune/`, `.bak-rune`) and debounces bursts by 300ms.
+/// Live macOS FSEvents watcher for the active prompt vault, mounted vaults, skill directories,
+/// and the 5 MCP harness config files (+ `~/.agents/mcp-stash.json`).
+/// Ignores internal Rune metadata paths (`/.rune/`, `.bak-rune`, `/.git/`) and debounces bursts by 300ms.
 @MainActor
 final class DirectoryWatcher {
     private let eventQueue = DispatchQueue(label: "com.rune.directory-watcher", qos: .utility)
@@ -23,6 +30,8 @@ final class DirectoryWatcher {
     private var pendingScope: WatchChangeScope?
     private var lastVaultURL: URL?
     private var lastSkillStore: SkillStore?
+    private var lastMCPStore: MCPConfigStore?
+    private var lastMountedVaultURLs: [URL] = []
     private var shouldSuppress: @MainActor () -> Bool = { false }
     private var onChange: (@MainActor (WatchChangeScope) -> Void)?
 
@@ -38,6 +47,8 @@ final class DirectoryWatcher {
     func start(
         vaultURL: URL,
         skillStore: SkillStore = SkillStore(),
+        mcpStore: MCPConfigStore = MCPConfigStore(),
+        mountedVaultURLs: [URL] = [],
         shouldSuppress: @escaping @MainActor () -> Bool = { false },
         onChange: @escaping @MainActor (WatchChangeScope) -> Void
     ) {
@@ -45,11 +56,23 @@ final class DirectoryWatcher {
 
         self.lastVaultURL = vaultURL
         self.lastSkillStore = skillStore
+        self.lastMCPStore = mcpStore
+        self.lastMountedVaultURLs = mountedVaultURLs
         self.shouldSuppress = shouldSuppress
         self.onChange = onChange
 
-        let matcher = WatchPathMatcher(vaultURL: vaultURL, skillStore: skillStore)
-        let watchPaths = Self.resolveWatchedDirectories(vaultURL: vaultURL, skillStore: skillStore)
+        let matcher = WatchPathMatcher(
+            vaultURL: vaultURL,
+            skillStore: skillStore,
+            mcpStore: mcpStore,
+            mountedVaultURLs: mountedVaultURLs
+        )
+        let watchPaths = Self.resolveWatchedDirectories(
+            vaultURL: vaultURL,
+            skillStore: skillStore,
+            mcpStore: mcpStore,
+            mountedVaultURLs: mountedVaultURLs
+        )
         guard !watchPaths.isEmpty else {
             isRunning = false
             return
@@ -58,7 +81,7 @@ final class DirectoryWatcher {
         let relay = FSEventRelay { [weak self] batch in
             let scope: WatchChangeScope?
             if batch.hadDroppedEvents || batch.hadRootChangeOrUnmount {
-                scope = matcher.scope(for: batch.paths) ?? .both
+                scope = matcher.scope(for: batch.paths) ?? .all
             } else {
                 scope = matcher.scope(for: batch.paths)
             }
@@ -164,23 +187,54 @@ final class DirectoryWatcher {
               let vaultURL = lastVaultURL,
               let skillStore = lastSkillStore,
               let onChange else { return }
+        let mcpStore = lastMCPStore ?? MCPConfigStore(homeDirectory: skillStore.homeDirectory)
+        let mountedURLs = lastMountedVaultURLs
         let suppress = shouldSuppress
-        start(vaultURL: vaultURL, skillStore: skillStore, shouldSuppress: suppress, onChange: onChange)
+        start(
+            vaultURL: vaultURL,
+            skillStore: skillStore,
+            mcpStore: mcpStore,
+            mountedVaultURLs: mountedURLs,
+            shouldSuppress: suppress,
+            onChange: onChange
+        )
     }
 
     // MARK: - Watched Directory Resolution
 
-    private static func resolveWatchedDirectories(vaultURL: URL, skillStore: SkillStore) -> [String] {
+    private static func resolveWatchedDirectories(
+        vaultURL: URL,
+        skillStore: SkillStore,
+        mcpStore: MCPConfigStore,
+        mountedVaultURLs: [URL]
+    ) -> [String] {
         let fm = FileManager.default
         let homePath = normalizedPath(skillStore.homeDirectory)
 
         var rawCandidates: [URL] = [
             vaultURL,
             skillStore.canonicalSkillsDirectory,
-            skillStore.claudeSettingsURL.deletingLastPathComponent()
+            skillStore.claudeSettingsURL.deletingLastPathComponent(),
+            mcpStore.stashFileURL.deletingLastPathComponent()
         ]
         for runtime in AgentRuntime.allCases {
             rawCandidates.append(skillStore.runtimeSkillsDirectory(for: runtime))
+        }
+        for mountedURL in mountedVaultURLs {
+            rawCandidates.append(mountedURL)
+        }
+
+        // Watch MCP harness config parent directories (skipping `~` itself; for `~/.claude.json` watch the file directly).
+        var directFileWatches: [String] = []
+        for harness in MCPHarness.allCases {
+            let configURL = mcpStore.configFileURL(for: harness)
+            let parentURL = configURL.deletingLastPathComponent()
+            let parentPath = normalizedPath(parentURL)
+            if parentPath == homePath {
+                directFileWatches.append(normalizedPath(configURL))
+            } else {
+                rawCandidates.append(parentURL)
+            }
         }
 
         // macOS FSEvents natively accepts paths that do not exist yet and delivers events as soon as they are created.
@@ -199,6 +253,9 @@ final class DirectoryWatcher {
                     watchedDirs.insert(parentPath)
                 }
             }
+        }
+        for filePath in directFileWatches where filePath != homePath && filePath != "/" {
+            watchedDirs.insert(filePath)
         }
 
         // Remove redundant child paths already covered by a watched ancestor directory
@@ -233,52 +290,106 @@ final class DirectoryWatcher {
 
 private struct WatchPathMatcher: Sendable {
     let vaultRoot: String
+    let mountedVaultRoots: [String]
     let skillDirectories: [String]
     let claudeSettingsPath: String
+    let mcpExactFilePaths: Set<String>
+    let mcpAllowedFileNames: Set<String>
+    let claudeAppSupportRoot: String
 
-    init(vaultURL: URL, skillStore: SkillStore) {
+    init(
+        vaultURL: URL,
+        skillStore: SkillStore,
+        mcpStore: MCPConfigStore,
+        mountedVaultURLs: [URL]
+    ) {
         self.vaultRoot = Self.normalize(vaultURL)
+        self.mountedVaultRoots = mountedVaultURLs.map { Self.normalize($0) }
         var dirs: [String] = [Self.normalize(skillStore.canonicalSkillsDirectory)]
         for runtime in AgentRuntime.allCases {
             dirs.append(Self.normalize(skillStore.runtimeSkillsDirectory(for: runtime)))
         }
         self.skillDirectories = dirs
         self.claudeSettingsPath = Self.normalize(skillStore.claudeSettingsURL)
+
+        var mcpPaths = Set<String>()
+        var mcpNames = Set<String>()
+        let watchedMCPURLs = MCPHarness.allCases.map { mcpStore.configFileURL(for: $0) } + [mcpStore.stashFileURL]
+        for url in watchedMCPURLs {
+            let standardized = Self.stripTrailingSlash(url.standardizedFileURL.path)
+            let resolved = Self.normalize(url)
+            mcpPaths.insert(standardized)
+            mcpPaths.insert(resolved)
+            mcpNames.insert(url.lastPathComponent)
+            mcpNames.insert(URL(fileURLWithPath: resolved).lastPathComponent)
+        }
+        self.mcpExactFilePaths = mcpPaths
+        self.mcpAllowedFileNames = mcpNames
+        self.claudeAppSupportRoot = Self.normalize(
+            mcpStore.configFileURL(for: .claudeDesktop).deletingLastPathComponent()
+        )
     }
 
     func scope(for rawPaths: [String]) -> WatchChangeScope? {
-        var result: WatchChangeScope?
+        var result: WatchChangeScope = []
 
         for raw in rawPaths {
-            // Fast-path filter high-volume Claude Code runtime logs before paying for symlink resolution syscalls
+            // Fast-path filter high-volume runtime logs, caches, and Git internals before symlink resolution syscalls.
             if raw.contains("/.claude/projects/")
                 || raw.contains("/.claude/debug/")
                 || raw.contains("/.claude/todos/")
                 || raw.contains("/.claude/file-history/")
                 || raw.contains("/.claude/shell-snapshots/")
+                || raw.contains("/.git/")
+                || raw.hasSuffix("/.git")
                 || raw.hasSuffix("/.DS_Store")
                 || raw.hasSuffix(".icloud") {
+                continue
+            }
+
+            // Fast-path filter high-volume Chromium/Electron cache writes inside ~/Library/Application Support/Claude
+            if raw.hasPrefix(claudeAppSupportRoot + "/") {
+                let lastComponent = (raw as NSString).lastPathComponent
+                guard mcpAllowedFileNames.contains(lastComponent) else { continue }
+            }
+
+            let rawStandardized = Self.stripTrailingSlash(URL(fileURLWithPath: raw).standardizedFileURL.path)
+            if mcpExactFilePaths.contains(rawStandardized) {
+                result.insert(.mcp)
                 continue
             }
 
             let path = Self.normalize(URL(fileURLWithPath: raw))
             guard !Self.shouldIgnore(path) else { continue }
 
+            if mcpExactFilePaths.contains(path) {
+                result.insert(.mcp)
+                continue
+            }
+
             if path == vaultRoot || path.hasPrefix(vaultRoot + "/") {
-                result = result?.merged(with: .vault) ?? .vault
+                result.insert(.vault)
+                continue
+            }
+
+            if mountedVaultRoots.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) {
+                result.insert(.mountedVaults)
                 continue
             }
 
             if path == claudeSettingsPath || skillDirectories.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) {
-                result = result?.merged(with: .skills) ?? .skills
+                result.insert(.skills)
             }
         }
 
-        return result
+        return result.isEmpty ? nil : result
     }
 
     private static func shouldIgnore(_ path: String) -> Bool {
         if path.contains("/.rune/") || path.hasSuffix("/.rune") {
+            return true
+        }
+        if path.contains("/.git/") || path.hasSuffix("/.git") {
             return true
         }
         if path.contains(".bak-rune") {
@@ -293,12 +404,15 @@ private struct WatchPathMatcher: Sendable {
         return false
     }
 
-    private static func normalize(_ url: URL) -> String {
-        let path = url.resolvingSymlinksInPath().standardizedFileURL.path
+    private static func stripTrailingSlash(_ path: String) -> String {
         if path.count > 1 && path.hasSuffix("/") {
             return String(path.dropLast())
         }
         return path
+    }
+
+    private static func normalize(_ url: URL) -> String {
+        stripTrailingSlash(url.resolvingSymlinksInPath().standardizedFileURL.path)
     }
 }
 

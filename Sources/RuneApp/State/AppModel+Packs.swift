@@ -65,6 +65,8 @@ extension AppModel {
             }
         case .skill:
             return []
+        case .setupBundle(_, _, let items, _):
+            return items
         }
     }
 
@@ -72,6 +74,8 @@ extension AppModel {
         switch target {
         case .skill:
             return 1
+        case .setupBundle(_, let skills, let items, let mcpServers):
+            return max(1, skills.count + items.count + mcpServers.count)
         case .prompt, .prompts, .folder:
             return resolvedPrompts(for: target).count
         }
@@ -112,6 +116,18 @@ extension AppModel {
                 description: skill.description,
                 author: nil
             )
+        case .setupBundle(let profile, let skills, let items, let mcpServers):
+            let options = SetupBundleExportOptions(
+                name: profile.name,
+                description: "Setup bundle exported from Rune",
+                author: nil,
+                profile: profile,
+                skills: skills,
+                prompts: items,
+                mcpServers: mcpServers,
+                includeMCPTemplates: !mcpServers.isEmpty
+            )
+            return SetupBundleBuilder.buildBundle(options: options)
         }
     }
 
@@ -143,6 +159,9 @@ extension AppModel {
             snippet = PromptPackCodec.formatForChatShare(prompts: items, title: folder)
         case .skill(let skill):
             snippet = PromptPackCodec.formatForChatShare(skill: skill)
+        case .setupBundle:
+            let bundle = makeRunePackBundle(for: target)
+            snippet = SetupBundleBuilder.formatSetupSummaryForShare(bundle: bundle)
         }
 
         guard !snippet.isEmpty else {
@@ -224,7 +243,7 @@ extension AppModel {
                 errorBannerMessage = error.localizedDescription
             }
 
-        case .prompts, .folder:
+        case .prompts, .folder, .setupBundle:
             let items = resolvedPrompts(for: target)
             guard !items.isEmpty else {
                 showToast("No prompts to export")

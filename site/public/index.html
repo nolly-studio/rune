@@ -1,23 +1,92 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-type="software" data-radius="soft" data-ground="sage" data-buttons="arrow" data-motion>
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Rune — Prompts and AI skills, kept on your Mac</title>
-  <meta name="description" content="A native macOS prompt vault and AI skills manager. Plain Markdown files with live variables, instant Command Bar paste, Claude/Codex/Cursor/Gemini skills, CLI, and MCP. Free and open source.">
-  <meta property="og:title" content="Rune — Prompts and AI skills, kept on your Mac">
-  <meta property="og:description" content="Plain Markdown prompts with live variables, Command Bar direct paste, and one native Mac home for Claude, Codex, Cursor, and Gemini skills.">
-  <meta property="og:image" content="https://rune-app.dev-744.workers.dev/screenshots/01-prompts-light.jpg">
-  <meta property="og:type" content="website">
-  <meta property="og:url" content="https://rune-app.dev-744.workers.dev">
-  <meta name="twitter:card" content="summary_large_image">
-  <link rel="icon" type="image/png" href="/icon.png">
-  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
-  <script src="/theme.js"></script>
-  <link rel="stylesheet" href="/style.css">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Rune: a prompt library and AI skills manager for Mac</title>
+<meta name="description" content="Keep prompts as Markdown files, paste them into any app with one shortcut, and switch Claude, Codex, Cursor and Gemini skills from one window. Free and open source.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Rune: a prompt library and AI skills manager for Mac">
+<meta property="og:description" content="Markdown prompts with fill-in variables, a command bar for every app, and one home for your AI skills.">
+<meta property="og:image" content="https://rune-app.dev-744.workers.dev/screenshots/01-prompts-light.jpg">
+<meta property="og:url" content="https://rune-app.dev-744.workers.dev">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="/icon.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+<meta name="theme-color" content="#ffffff">
+<!-- <link rel="canonical" href="https://runeprompt.com/"> once the domain points here -->
+<meta name="site-kind" content="software">
+<meta name="page-type" content="software">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400..700&family=Geist+Mono:wght@400..500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/system.css">
+<link rel="stylesheet" href="assets/ui/cards.css">
+<link rel="stylesheet" href="assets/motion/motion.css">
+<link rel="stylesheet" href="assets/backgrounds/backgrounds.css">
+<link rel="stylesheet" href="assets/layout/layout.css">
+<link rel="stylesheet" href="assets/icons/icon.css">
+<style>
+:root {
+  --p-bg: #ffffff; --p-surface: #f7f7f4; --p-ink: #1a1a18; --p-muted: #52524e;
+  --p-accent: #1a1a18; --p-accent-ink: #ffffff; --p-action: #1a1a18; --p-action-ink: #ffffff;
+  --p-inv-bg: #1a1a18; --p-inv-surface: #272725; --p-inv-ink: #ffffff; --p-inv-muted: #9f9f9e;
+  --p-inv-accent: #ffffff; --p-inv-accent-ink: #1a1a18; --p-inv-action: #ffffff; --p-inv-action-ink: #1a1a18;
+  --font-display: "Geist", system-ui, sans-serif;
+  --font-text: "Geist", system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --display-weight: 500;
+  --display-tracking: -0.035em;
+  --display-tracking-xl: -0.045em;
+}
+</style>
+<link rel="stylesheet" href="assets/ui/base.css">
+<link rel="stylesheet" href="assets/moments/liquid-type/moment.css">
+<link rel="stylesheet" href="/home.css">
+<script src="/theme.js"></script>
+<script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
+<script src="assets/backgrounds/backgrounds.js"></script>
+<script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
+<link rel="modulepreload" href="assets/moments/moments.js">
+<link rel="modulepreload" href="assets/moments/lib.js">
+<link rel="modulepreload" href="assets/moments/liquid-type/moment.js">
+<!-- page CSS: only what sits inside a visual -->
+<style>
+  .close__icon { display: inline-block; width: .7em; height: .7em; margin-right: .1em; vertical-align: .01em; border-radius: .16em; box-shadow: 0 .04em .14em rgba(26, 26, 24, .25); }
+  /* the Save to Rune card, drawn as it appears in the app */
+  .save { position: relative; z-index: 1; width: min(760px, calc(100% - 2 * var(--s-6))); display: grid; grid-template-columns: 168px minmax(0, 1fr) 136px; align-items: center; gap: var(--s-6); padding: var(--s-3) var(--s-6) var(--s-3) var(--s-3); background: #ffffff; color: #1a1a18; border: 1px solid rgba(26, 26, 24, .09); border-radius: 22px; box-shadow: 0 1px 2px rgba(26, 26, 24, .05), 0 24px 48px rgba(38, 72, 58, .18); }
+  .save__art { position: relative; height: 124px; border-radius: 14px; overflow: hidden; background: radial-gradient(120% 90% at 18% 12%, #e6e4d6 0%, transparent 60%), radial-gradient(90% 80% at 85% 90%, #26483a 0%, transparent 70%), linear-gradient(160deg, #c9cfb4, #5f7f63 70%, #4f7257); }
+  .save__slip { position: absolute; inset: 20px 18px; padding: 10px 11px; border-radius: 9px; background: #fbf8ef; box-shadow: 0 1px 2px rgba(0, 0, 0, .1), 0 8px 18px rgba(0, 0, 0, .2); display: flex; flex-direction: column; justify-content: space-between; }
+  .save__slip b { font: 400 17px/1.05 ui-serif, "New York", Georgia, serif; letter-spacing: -.01em; }
+  .save__logos { display: flex; gap: 7px; }
+  .save__logos img { width: 14px; height: 14px; }
+  .save__text b { display: block; font: 400 24px/1.2 ui-serif, "New York", Georgia, serif; letter-spacing: -.015em; }
+  .save__text span { display: block; margin-top: 6px; font-size: 15px; line-height: 1.45; color: #666661; }
+  .save__acts { display: grid; gap: 8px; }
+  .save__acts span { display: grid; place-items: center; height: 40px; border-radius: 999px; font-size: 14px; font-weight: 500; background: rgba(26, 26, 24, .055); }
+  .save__acts span:first-child { background: #1a1a18; color: #ffffff; }
+  @media (max-width: 767px) {
+    .save { grid-template-columns: minmax(0, 1fr); padding: var(--s-4); gap: var(--s-4); }
+    .save__art { height: 104px; }
+    .save__acts { grid-template-columns: 1fr 1fr; }
+  }
+  #save .frame { aspect-ratio: auto; height: 456px; margin-top: var(--s-7); --ratio: 0px;
+    background: radial-gradient(70% 90% at 12% 8%, #e6e4d6 0%, transparent 62%), radial-gradient(60% 80% at 92% 96%, #26483a 0%, transparent 70%), radial-gradient(50% 60% at 70% 20%, #a9b898 0%, transparent 70%), linear-gradient(155deg, #c9cfb4 0%, #8fa582 52%, #4f7257 100%); }
+  @media (min-width: 640px) and (max-width: 1279px) { #save .frame { height: 400px; } }
+  @media (min-width: 640px) and (max-width: 1023px) { #save .frame { height: 600px; } }
+  @media (max-width: 639px) { #save .frame { height: 420px; } }
+  #skills .frame { aspect-ratio: 1 / 1; }
+  .ic-row { display: flex; flex-wrap: wrap; gap: var(--s-4); margin-top: var(--s-5); }
+  .ic-row img { width: 28px; height: 28px; }
+</style>
 </head>
 <body>
-  <div class="hero-aura" aria-hidden="true"></div>
+<!-- Top of the page: the original Rune navbar, hero and screenshot gallery (home.css, light and dark).
+     From #save down: sections built with the design kit in assets/ (tasteskill): the Save to Rune card on
+     the app's sage gradient, the Markdown statement (liquid-type moment), the skills band, questions,
+     and the close + footer. theme.js switches both halves through :root[data-theme]. -->
+
+  <div class="rn-hero-aura" aria-hidden="true"></div>
 
   <nav class="site-nav" aria-label="Primary">
     <div class="nav-inner">
@@ -41,15 +110,17 @@
     </div>
   </nav>
 
-  <main>
-    <section class="hero">
-      <div class="hero-inner">
-        <img src="/icon.png" alt="Rune app icon" class="hero-icon" width="80" height="80">
-        <h1>Rune. A quiet home for your prompts and AI skills.</h1>
-        <p class="hero-lead">
-          Plain Markdown files with live variables, instant Command Bar paste, and one native Mac app for Claude, Codex, Cursor, and Gemini skills. Free and open source.
+
+<main id="top">
+  <div class="rn-intro">
+    <section class="rn-hero">
+      <div class="rn-hero-inner">
+        <img src="/icon.png" alt="Rune app icon" class="rn-hero-icon" width="80" height="80">
+        <h1>The prompt library<br>for your Mac</h1>
+        <p class="rn-hero-lead">
+          Rune keeps every prompt as a Markdown file, pastes it into any app with one shortcut, and runs your Claude, Codex, Cursor and Gemini skills from one window. Free and open source.
         </p>
-        <div class="hero-actions">
+        <div class="rn-hero-actions">
           <a href="https://github.com/nolly-studio/rune/releases/latest" class="btn-download">
             <svg width="13" height="15" viewBox="0 0 384 512" fill="currentColor" aria-hidden="true">
               <path d="M318.7 268.7c-.2-36.7 16.4-64.4 50-84.8-18.8-26.9-47.2-41.7-84.7-44.6-35.5-2.8-74.3 20.7-88.5 20.7-15 0-49.4-19.7-76.4-19.7C63.3 141.2 4 184.8 4 273.5q0 39.3 14.4 81.2c12.8 36.7 59 126.7 107.2 125.2 25.2-.6 43-17.9 75.8-17.9 31.8 0 48.3 17.9 76.4 17.9 48.6-.7 90.4-82.5 102.6-119.3-65.2-30.7-61.7-90-61.7-91.9zm-56.6-164.2c27.3-32.4 24.8-61.9 24-72.5-24.1 1.4-52 16.4-67.9 34.9-17.5 19.8-27.8 44.3-25.6 71.9 26.1 2 49.9-11.4 69.5-34.3z"/>
@@ -63,11 +134,11 @@
             Source on GitHub
           </a>
         </div>
-        <p class="hero-requires">v1.0.0 &middot; Requires macOS Sequoia 15+ &middot; Apple Silicon</p>
+        <p class="rn-hero-requires">v1.0.0 &middot; Requires macOS Sequoia 15+ &middot; Apple Silicon</p>
       </div>
     </section>
 
-    <section class="gallery-section" aria-label="App screenshots">
+    <section class="gallery-section" id="screenshots" aria-label="App screenshots">
       <div class="screenshot-gallery">
         <figure class="shot-frame">
           <img class="shot-light" src="/screenshots/01-prompts-light.jpg" alt="Rune Prompts library in light mode" width="2000" height="1300">
@@ -95,177 +166,127 @@
         </figure>
       </div>
     </section>
+  </div>
 
-    <section class="features" aria-label="Capabilities">
-      <div class="features-inner">
-        <div class="feature-group">
-          <h2>Prompts &amp; Variables</h2>
-          <dl class="feature-list">
-            <div class="feature-row">
-              <dt>Plain Markdown Vault</dt>
-              <dd><span class="dash">&mdash;</span>Store prompts in iCloud Drive, <code>~/Documents</code>, or an existing Obsidian vault. Your files stay yours.</dd>
-            </div>
-            <div class="feature-row">
-              <dt>Live Template Variables</dt>
-              <dd><span class="dash">&mdash;</span>Defaults (<code>{{topic:Swift}}</code>), multiline boxes (<code>{{notes...}}</code>), choice pickers (<code>{{tone:Direct|Calm}}</code>), plus <code>{{clipboard}}</code>, <code>{{selection}}</code>, and <code>{{today:iso}}</code>.</dd>
-            </div>
-            <div class="feature-row">
-              <dt>Split Editor &amp; Reader</dt>
-              <dd><span class="dash">&mdash;</span>Native AppKit syntax highlighting beside a live GFM preview with tables, callouts, and code blocks.</dd>
-            </div>
-            <div class="feature-row">
-              <dt>Folders, Tags &amp; Presets</dt>
-              <dd><span class="dash">&mdash;</span>Filter by folder or <code>#tag</code>, pin frequent prompts, and save reusable variable presets per prompt.</dd>
-            </div>
-            <div class="feature-row">
-              <dt>Bulk Import &amp; RunePacks</dt>
-              <dd><span class="dash">&mdash;</span>Paste messy notes, Markdown, JSON, or CSV — or share portable <code>.runepack</code> bundles with pre-import script checks.</dd>
-            </div>
-          </dl>
-        </div>
-
-        <div class="feature-group">
-          <h2>Command Bar &amp; Delivery</h2>
-          <dl class="feature-list">
-            <div class="feature-row">
-              <dt>Global Command Bar</dt>
-              <dd><span class="dash">&mdash;</span>Summon Rune from any app with a shortcut, fuzzy-search prompts, fill blanks, and hit Return.</dd>
-            </div>
-            <div class="feature-row">
-              <dt>Direct Paste</dt>
-              <dd><span class="dash">&mdash;</span>Pastes straight into your active window, respects Dvorak/Colemak/AZERTY layouts, and keeps clipboard history managers clean.</dd>
-            </div>
-            <div class="feature-row">
-              <dt>Smart AI Routing</dt>
-              <dd><span class="dash">&mdash;</span>Send filled prompts directly to Claude, ChatGPT, Codex, Cursor, Perplexity, Gemini, or any custom link or Mac app.</dd>
-            </div>
-            <div class="feature-row">
-              <dt>Quick Capture</dt>
-              <dd><span class="dash">&mdash;</span>Turn highlighted text or your clipboard into a titled, tagged Markdown prompt without leaving what you're doing.</dd>
-            </div>
-          </dl>
-        </div>
-
-        <div class="feature-group">
-          <h2>Agent Skills</h2>
-          <dl class="feature-list">
-            <div class="feature-row">
-              <dt>One Canonical Library</dt>
-              <dd><span class="dash">&mdash;</span>Keep skills in <code>~/.agents/skills</code> and symlink them cleanly into Claude, Codex, Cursor, and Gemini.</dd>
-            </div>
-            <div class="feature-row">
-              <dt>Context Load Controls</dt>
-              <dd><span class="dash">&mdash;</span>Switch each Claude Code skill between <code>On</code>, <code>Name only</code>, <code>Slash only</code>, and <code>Off</code> while seeing estimated per-chat token load.</dd>
-            </div>
-            <div class="feature-row">
-              <dt>Skill Profiles</dt>
-              <dd><span class="dash">&mdash;</span>Save sets of active skills for coding, writing, or design and swap your entire setup in one click.</dd>
-            </div>
-            <div class="feature-row">
-              <dt>Safe Directory Installs</dt>
-              <dd><span class="dash">&mdash;</span>Browse <code>skills.sh</code> or paste any GitHub repo, inspect every file and script before installing, and check for updates.</dd>
-            </div>
-          </dl>
-        </div>
-
-        <div class="feature-group">
-          <h2>Harnesses, CLI &amp; MCP</h2>
-          <dl class="feature-list">
-            <div class="feature-row">
-              <dt>Save to Rune Skill</dt>
-              <dd><span class="dash">&mdash;</span>Install Rune's companion skill so Claude, Codex, Cursor, and Gemini can save, search, tag, and organize prompts for you.</dd>
-            </div>
-            <div class="feature-row">
-              <dt>Bundled CLI</dt>
-              <dd><span class="dash">&mdash;</span><code>rune-cli</code> handles search, batch tagging, moves, folder renames, and tag audits while migrating <code>.rune/</code> history atomically.</dd>
-            </div>
-            <div class="feature-row">
-              <dt>Built-In MCP Server</dt>
-              <dd><span class="dash">&mdash;</span>Connect Claude Desktop, Cursor, or any MCP client over stdio with one click from Settings.</dd>
-            </div>
-            <div class="feature-row">
-              <dt>Live Disk Watching</dt>
-              <dd><span class="dash">&mdash;</span>FSEvents watches your vault and skills folders live so edits from Finder, editors, or AI agents appear immediately.</dd>
-            </div>
-          </dl>
-
-          <div class="cli-strip">
-            <code id="cli-example">"/Applications/Rune.app/Contents/MacOS/rune-cli" mcp</code>
-            <button type="button" class="cli-copy" id="cli-copy-btn">
-              <span class="slot slot-idle">Copy</span>
-              <span class="slot slot-done" aria-hidden="true">Copied</span>
-            </button>
-          </div>
-        </div>
-
-        <div class="feature-group">
-          <h2>Native Mac &amp; Privacy</h2>
-          <dl class="feature-list">
-            <div class="feature-row">
-              <dt>Local-First</dt>
-              <dd><span class="dash">&mdash;</span>No account, no analytics, no cloud database. Network calls happen only when you browse <code>skills.sh</code>, check for updates, or enable opt-in Author pictures.</dd>
-            </div>
-            <div class="feature-row">
-              <dt>Native SwiftUI &amp; AppKit</dt>
-              <dd><span class="dash">&mdash;</span>Built for macOS Sequoia with light and dark modes, Increase Contrast, Reduce Motion, VoiceOver, and an 11 MB footprint.</dd>
-            </div>
-            <div class="feature-row">
-              <dt>Signed Automatic Updates</dt>
-              <dd><span class="dash">&mdash;</span>Sparkle 2 EdDSA-verified updates straight from the app menu.</dd>
-            </div>
-          </dl>
-        </div>
+  <section class="section" id="save" aria-labelledby="save-h">
+    <div class="wrap">
+      <div class="grid">
+        <h2 class="span-5" id="save-h">Your AI apps can save to Rune</h2>
+        <p class="span-6 start-7 muted">Install the Save to Rune skill from the app. Then ask Claude, Codex, Cursor or Gemini to turn a chat into a prompt or a skill, and it appears in your library within a second.</p>
       </div>
-    </section>
-  </main>
-
-  <footer class="site-footer">
-    <div class="footer-inner">
-      <span>&copy; 2026 Jordan Gilliam &middot; MIT License</span>
-      <div class="footer-links">
-        <a href="https://github.com/nolly-studio/rune">GitHub</a>
-        <a href="/changelog">Changelog</a>
-        <a href="/privacy">Privacy</a>
-        <a href="https://github.com/nolly-studio/rune/issues">Issues</a>
-        <a href="/appcast.xml">Appcast</a>
+      <div class="frame" data-visual role="img" aria-label="The Save to Rune card in the Rune app, with Install skill and How it works buttons">
+        <div class="save" aria-hidden="true">
+          <div class="save__art">
+            <div class="save__slip">
+              <b>Save to<br>Rune</b>
+              <span class="save__logos"><img width="24" height="24" loading="lazy" src="assets/icons/claude.svg" alt=""><img width="24" height="24" loading="lazy" src="assets/icons/openai.svg" alt=""><img width="24" height="24" loading="lazy" src="assets/icons/cursor.svg" alt=""><img width="24" height="24" loading="lazy" src="assets/icons/gemini.svg" alt=""></span>
+            </div>
+          </div>
+          <div class="save__text"><b>Create skills from your AI apps</b><span>Install Save to Rune, then ask Claude to turn your work into a skill. It appears here right away.</span></div>
+          <div class="save__acts"><span>Install skill</span><span>How it works</span></div>
+        </div>
       </div>
     </div>
-  </footer>
+  </section>
 
-  <script>
-    (function () {
-      // Smooth drag-to-scroll on desktop screenshot gallery
-      const gallery = document.querySelector(".screenshot-gallery");
-      if (gallery) {
-        let isDown = false;
-        let startX = 0;
-        let startScroll = 0;
+  <section class="section statement" id="files" data-moment="liquid-type" aria-labelledby="files-h">
+    <div class="wrap">
+      <h2 class="mo-lt__type" id="files-h">Plain Markdown files on your Mac</h2>
+      <p class="t-lead muted measure" style="margin-top:var(--s-6)">No account, no analytics and no cloud database. Rune reaches the network only to browse skills.sh, check for updates or load the author pictures you turn on.</p>
+    </div>
+  </section>
 
-        gallery.addEventListener("mousedown", (e) => {
-          isDown = true;
-          startX = e.pageX - gallery.offsetLeft;
-          startScroll = gallery.scrollLeft;
-        });
-        gallery.addEventListener("mouseleave", () => { isDown = false; });
-        gallery.addEventListener("mouseup", () => { isDown = false; });
-        gallery.addEventListener("mousemove", (e) => {
-          if (!isDown) return;
-          e.preventDefault();
-          gallery.scrollLeft = startScroll - (e.pageX - gallery.offsetLeft - startX);
-        });
-      }
+  <section class="section ground-inverse" id="skills" aria-labelledby="skills-h">
+    <div class="wrap">
+      <div class="grid">
+        <div class="span-5 stack-4">
+          <h2 id="skills-h">One skills folder for four AI apps</h2>
+          <p class="t-lead">Rune keeps skills in ~/.agents/skills and links them into Claude, Codex, Cursor and Gemini. Browse skills.sh, read every file before you install, and check for updates.</p>
+          <div class="ic-row">
+            <img loading="lazy" src="assets/icons/claude.svg" alt="Claude" width="28" height="28">
+            <span class="ic-tile"><img loading="lazy" src="assets/icons/codex.svg" alt="Codex" width="28" height="28"></span>
+            <span class="ic-tile"><img loading="lazy" src="assets/icons/cursor.svg" alt="Cursor" width="28" height="28"></span>
+            <img loading="lazy" src="assets/icons/gemini.svg" alt="Gemini" width="28" height="28">
+          </div>
+        </div>
+        <div class="frame frame--split span-6 start-7">
+          <div class="stage stage--fade-br"><div class="at-corner to-edge" style="--ax:56px;--ay:56px">
+            <img src="/screenshots/04-skills-dark.jpg" alt="The Rune skills library with each skill's mode and token load" width="2000" height="1300" loading="lazy" style="display:block;width:1040px;max-width:none;border-radius:17px">
+          </div></div>
+        </div>
+      </div>
+    </div>
+  </section>
 
-      const copyBtn = document.getElementById("cli-copy-btn");
-      const cliCode = document.getElementById("cli-example");
-      if (copyBtn && cliCode) {
-        copyBtn.addEventListener("click", () => {
-          navigator.clipboard?.writeText(cliCode.textContent.trim()).catch(() => {});
-          copyBtn.classList.add("copied");
-          window.clearTimeout(copyBtn._timer);
-          copyBtn._timer = window.setTimeout(() => copyBtn.classList.remove("copied"), 1400);
-        });
-      }
-    })();
-  </script>
+  <section class="section" id="questions" aria-labelledby="questions-h">
+    <div class="wrap">
+      <div class="grid">
+        <div class="span-5 stack-4">
+          <h2 id="questions-h">Questions</h2>
+          <p class="muted">Anything else goes to the issue tracker, where the code lives too.</p>
+          <a class="link" href="https://github.com/nolly-studio/rune/issues">Ask on GitHub</a>
+          <div class="ic-row"><img src="/icon-128.png" alt="Rune app icon" width="64" height="64" loading="lazy" style="width:64px;height:64px;border-radius:15px"><span class="ic-tile" style="width:64px;height:64px;display:grid;place-items:center"><img loading="lazy" src="assets/icons/github.svg" alt="GitHub" width="32" height="32" style="width:32px;height:32px"></span></div>
+        </div>
+        <div class="faq span-6 start-7">
+          <div class="faq__item"><h3>Is the Rune library free?</h3><p>Yes. Rune is free and open source under the MIT license.</p></div>
+          <div class="faq__item"><h3>Which Macs does it run on?</h3><p>Apple Silicon Macs on macOS Sequoia 15 or later.</p></div>
+          <div class="faq__item"><h3>How do app updates arrive?</h3><p>Through Sparkle 2, from the app menu. Every update is signed and checked before it installs.</p></div>
+          <div class="faq__item"><h3>Where are my prompts stored?</h3><p>In the folder you choose, as Markdown files: iCloud Drive, Documents or an Obsidian vault.</p></div>
+          <div class="faq__item"><h3>Which AI apps can prompts go to?</h3><p>Claude, ChatGPT, Codex, Cursor, Perplexity and Gemini, plus any Mac app or link you add in Settings.</p></div>
+          <div class="faq__item"><h3>Can other apps read my prompts over MCP?</h3><p>Yes. Rune ships an MCP server over stdio and the rune-cli command line, both set up from Settings.</p></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="footer closing" id="contact" aria-labelledby="close-h">
+  <div class="wrap">
+    <div class="closing__cta close--word">
+      <div class="section-head--split">
+        <div><h2 id="close-h">Get Rune for your Mac</h2><p class="t-lead">Version 1.0.0, free, for macOS Sequoia 15 and later.</p></div>
+        <a class="btn btn--primary" href="https://github.com/nolly-studio/rune/releases/latest">Download for macOS<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+      </div>
+      <p class="close__word" aria-hidden="true"><img class="close__icon" src="/icon-tile.png" alt="" width="256" height="256" loading="lazy">Rune</p>
+    </div>
+    <div class="closing__links">
+      <div class="grid">
+        <div class="span-4 stack-4">
+          <a class="nav__logo" href="#top"><img src="/icon-128.png" alt="" width="28" height="28" loading="lazy" style="border-radius:7px">Rune</a>
+          <p class="footer__lede">Prompts and skills, kept as files.</p>
+        </div>
+        <div class="span-2 footer__col"><h3>App</h3><ul><li><a href="#screenshots">Screenshots</a></li><li><a href="#files">Your files</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Skills</h3><ul><li><a href="#skills">Skills folder</a></li><li><a href="#save">Save to Rune</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Questions</h3><ul><li><a href="#questions">FAQ</a></li><li><a href="https://github.com/nolly-studio/rune/issues">Issues</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Releases</h3><ul><li><a href="/changelog">Changelog</a></li><li><a href="/appcast.xml">Appcast</a></li></ul></div>
+      </div>
+      <div class="footer__legal">
+        <span>&copy; 2026 Jordan Gilliam &nbsp; <a href="/privacy">Privacy</a></span>
+        <div class="socials"></div>
+        <span class="credits">Product names and logos are trademarks of their owners</span>
+      </div>
+    </div>
+  </div>
+</footer>
+
+<script>
+  (function () {
+    // drag to scroll the desktop screenshot gallery
+    const gallery = document.querySelector(".screenshot-gallery");
+    if (!gallery) return;
+    let isDown = false, startX = 0, startScroll = 0;
+    gallery.addEventListener("mousedown", (e) => { isDown = true; startX = e.pageX - gallery.offsetLeft; startScroll = gallery.scrollLeft; });
+    gallery.addEventListener("mouseleave", () => { isDown = false; });
+    gallery.addEventListener("mouseup", () => { isDown = false; });
+    gallery.addEventListener("mousemove", (e) => {
+      if (!isDown) return;
+      e.preventDefault();
+      gallery.scrollLeft = startScroll - (e.pageX - gallery.offsetLeft - startX);
+    });
+  })();
+</script>
+<script type="module" src="assets/system.js"></script>
+<script type="module" src="assets/motion/motion.js"></script>
+<script type="module" src="assets/layout/layout.js"></script>
 </body>
 </html>

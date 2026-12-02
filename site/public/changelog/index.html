@@ -39,6 +39,23 @@
 
     <article class="release-entry">
       <div class="release-header">
+        <h2 class="release-version">1.1.1</h2>
+        <span class="release-date">December 2026</span>
+      </div>
+
+      <div class="prose-section">
+        <h3>App-Wide Performance &amp; Scrolling Overhaul</h3>
+        <ul>
+          <li><strong>Virtualized Prompts library</strong>: Native AppKit-backed virtualized scrolling with O(1) recycled row hosts, scroll-paused hover tracking, and lazy right-click context menus for smooth scrolling across thousands of prompts.</li>
+          <li><strong>Instant search &amp; Command Bar</strong>: Precomputed prompt metadata, cached variable/attribution parsing, fast UTF-8 search matching, and top-K Command Bar ranking.</li>
+          <li><strong>Faster startup &amp; vault I/O</strong>: Zero-allocation RFC3339 date decoding, cached vault file reads, incremental in-memory updates on save/pin/move/batch edits, and background disk reloads and skill audits.</li>
+          <li><strong>Responsive Markdown editor &amp; reader</strong>: Cached editor styles, fast single-line highlighting for long prompts, block parse caching in the reader, and debounced live word, variable, and split-preview updates.</li>
+        </ul>
+      </div>
+    </article>
+
+    <article class="release-entry">
+      <div class="release-header">
         <h2 class="release-version">1.1.0</h2>
         <span class="release-date">December 2026</span>
       </div>

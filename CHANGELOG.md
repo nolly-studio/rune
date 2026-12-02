@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.1 — 2026-12-02
+
+### App-Wide Performance & Scrolling Overhaul
+- **Virtualized Prompts Library**: Replaced the Prompts list container with a native AppKit-backed virtualized scroll view featuring O(log N) visible-range lookup, O(1) recycled row hosting, scroll-paused viewport hover tracking, and 100% lazy right-click context menus.
+- **Precomputed Prompt Metadata & Search**: Cached parsed variables, attribution sources, avatar URLs, and pre-lowercased search indices on `PromptItem`; upgraded search with UTF-8 `memmem` matching and O(N·K) top-5 selection in the Command Bar.
+- **Zero-Allocation Date Coding & Memoized State**: Replaced per-record `ISO8601DateFormatter` allocations with a zero-allocation RFC3339 parser (~195× faster `usage.json` decoding), cached relative row date labels, moved `SourceAvatarStore` onto `NSCache`, and memoized `AppModel` derived collections behind fine-grained revision counters.
+- **Incremental Vault I/O**: Added `(mtime, size, inode)` vault file read caching, O(1) in-memory updates for prompt CRUD/batch actions, and off-MainActor disk reloads, usage persistence, and skill health audits.
+- **Smoother Markdown Editing & Reading**: Cached editor fonts, paragraph styles, and list regexes, added fast single-line highlighting with debounced full passes for large documents, added block parse caching and `LazyVStack` to the Markdown reader, and debounced live word/variable/split-preview analysis while typing.
+
 ## 1.1.0 — 2026-12-02
 
 ### Unified MCP Server Manager & Profiles

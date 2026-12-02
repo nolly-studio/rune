@@ -10,15 +10,15 @@
 #   NOTARY_KEYCHAIN_PROFILE   keychain profile saved with `xcrun notarytool store-credentials`
 #
 # Optional environment variables:
-#   RUNE_VERSION              default: 1.1.0
-#   RUNE_BUILD                default: 2
+#   RUNE_VERSION              default: 1.1.1
+#   RUNE_BUILD                default: 3
 #   RUNE_APPCAST_URL          Sparkle appcast.xml URL (enables automatic updates in Info.plist)
 #   RUNE_SPARKLE_PUBLIC_KEY   Sparkle EdDSA public key (from Sparkle's `generate_keys`)
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${RUNE_VERSION:-1.1.0}"
-BUILD_NUM="${RUNE_BUILD:-2}"
+VERSION="${RUNE_VERSION:-1.1.1}"
+BUILD_NUM="${RUNE_BUILD:-3}"
 IDENTITY="${CODESIGN_IDENTITY:-}"
 NOTARY_PROFILE="${NOTARY_KEYCHAIN_PROFILE:-}"
 

@@ -111,8 +111,24 @@ struct RuneCompanionSkillTests {
         try store.installCompanionSkill(vaultURL: home, runtimes: [])
         let file = store.canonicalSkillsDirectory.appendingPathComponent("\(RuneCompanionSkill.slug)/SKILL.md")
         let current = try String(contentsOf: file, encoding: .utf8)
-        #expect(RuneCompanionSkill.installedVersion(of: current) == RuneCompanionSkill.version)
+        #expect(RuneCompanionSkill.version == 4)
+        #expect(RuneCompanionSkill.installedVersion(of: current) == 4)
+        #expect(current.contains("profile list"))
+        #expect(current.contains("profile apply"))
+        #expect(current.contains("skills mode"))
+        #expect(current.contains("skills audit"))
+        #expect(current.contains("mcp list"))
         #expect(try !store.refreshCompanionSkillIfOutdated())
+
+        // A v3 install is automatically refreshed to v4
+        let v3 = current.replacingOccurrences(
+            of: "<!-- rune-companion-skill-version: 4 -->",
+            with: "<!-- rune-companion-skill-version: 3 -->"
+        )
+        #expect(RuneCompanionSkill.installedVersion(of: v3) == 3)
+        try v3.write(to: file, atomically: true, encoding: .utf8)
+        #expect(try store.refreshCompanionSkillIfOutdated())
+        #expect(try String(contentsOf: file, encoding: .utf8) == current)
 
         // What a build from before versions existed left on disk
         let old = current.components(separatedBy: "\n")

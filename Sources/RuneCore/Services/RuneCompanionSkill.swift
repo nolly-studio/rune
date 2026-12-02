@@ -9,7 +9,7 @@ public enum RuneCompanionSkill {
     public static let vaultReferencePath = "references/vault.md"
     /// Raised whenever the instructions change, so an installed copy is rewritten once and a user's later
     /// edits to it survive until the next change. Copies written before versions existed count as 1.
-    public static let version = 3
+    public static let version = 4
     private static let versionPrefix = "<!-- rune-companion-skill-version: "
 
     public static let summary = "Save, find, tag, and organize prompts or agent skills in the user's Rune library. "
@@ -89,7 +89,15 @@ public enum RuneCompanionSkill {
     "<rune-cli>" folder rename "Old Name" "New Name"
     "<rune-cli>" pin "Engineering/arch-review.md"
     "<rune-cli>" target "Engineering/arch-review.md" --set desktop:cursor
+    "<rune-cli>" profile list --json
+    "<rune-cli>" profile apply "Swift" --dry-run --json
+    "<rune-cli>" profile apply "Swift" --json
+    "<rune-cli>" skills mode my-skill slash --json
+    "<rune-cli>" skills audit --json
+    "<rune-cli>" mcp list --json
     ```
+
+    Use `profile list` / `profile apply` (with `--dry-run` to preview changes first), `skills mode` (`on`, `name`, `slash`, `off`), `skills audit`, and `mcp list` when the user asks to switch Rune profiles, adjust skill context load, check skill health, or inspect MCP servers.
 
     If the CLI is not listed in `references/vault.md`, you can read and edit Markdown files directly in the vault folder (tagging in-place is always safe; avoid `mv` across folders unless the user confirms, because raw `mv` does not migrate `.rune/` usage history).
 
